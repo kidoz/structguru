@@ -64,15 +64,15 @@ test = [
     "orjson>=3.13.0",
     # fastapi drives the full-stack example smoke test (examples/full_stack_fastapi);
     # celery/sqlalchemy/httpx it also needs come from the integration extras.
-    "fastapi>=0.163.2",
+    "fastapi>=0.165.0",
 ]
 lint = [
     "mypy>=2.4.1",
-    "ruff>=0.17.5",
+    "ruff>=0.17.6",
 ]
 docs = [
     "mkdocs>=1.6.1",
-    "mkdocs-material>=9.8.1",
+    "mkdocs-material>=9.8.2",
     "mkdocstrings[python]>=1.0.8",
 ]
 bench = [
