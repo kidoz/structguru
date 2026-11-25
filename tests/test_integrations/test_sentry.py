@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import contextlib
 import logging
+from collections.abc import Iterator
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -10,6 +12,25 @@ import pytest
 from structguru.integrations import sentry as sentry_mod
 from structguru.integrations.sentry import SentryProcessor
 from structguru.redaction import REDACTED_MARKER_KEY
+
+
+@contextlib.contextmanager
+def _real_sentry(**options: object) -> Iterator[None]:
+    """Run with a real Sentry client and close it afterwards.
+
+    ``sentry_sdk.init()`` returned the client itself before 3.0 and returns
+    ``None`` since 3.0, so the client is fetched and closed explicitly instead
+    of using ``init()`` as a context manager.
+    """
+    sentry_sdk = pytest.importorskip("sentry_sdk")
+    sentry_sdk.init(**options)
+    try:
+        yield
+    finally:
+        sentry_sdk.flush()
+        get_client = getattr(sentry_sdk, "get_client", None)
+        if get_client is not None:
+            get_client().close()
 
 
 def _mock_sentry() -> MagicMock:
@@ -250,11 +271,14 @@ def test_real_sdk_without_new_scope_still_captures_events(
         def capture_envelope(self, envelope: object) -> None:
             events.extend(item for item in envelope.items if item.type == "event")  # type: ignore[attr-defined]
 
-    with sentry_sdk.init(
+    with _real_sentry(
         dsn="https://key@example.invalid/1",
         transport=CapturingTransport,
         default_integrations=False,
     ):
+        # sentry-sdk 1.x exposed push_scope() instead of new_scope(); mirror
+        # that API so the fallback path runs against the real capture pipeline.
+        monkeypatch.setattr(sentry_sdk, "push_scope", sentry_sdk.new_scope, raising=False)
         monkeypatch.delattr(sentry_sdk, "new_scope")
         configure(target="null", sentry_processor=SentryProcessor())
         try:
@@ -285,11 +309,13 @@ def test_default_capture_serialized_payload_excludes_raw_exceptions_and_locals(
                 if item.type == "event":
                     events.append(json.loads(item.get_bytes()))
 
-    with sentry_sdk.init(
+    with _real_sentry(
         dsn="https://key@example.invalid/1",
         transport=CapturingTransport,
         default_integrations=False,
-        include_local_variables=True,
+        # Locals are collected by default: sentry-sdk 2.x via
+        # include_local_variables and 3.x via data_collection; neither may leak
+        # through structguru's sanitized capture path.
         attach_stacktrace=True,
     ):
         configure(
