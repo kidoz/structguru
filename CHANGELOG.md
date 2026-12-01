@@ -22,6 +22,10 @@ All notable changes to this project are documented here. The format is based on
 - Make `make build` stop depending on `make clean`, and run the dependency
   audit before the local publish targets.
 
+### Security
+
+- Hold an incoming Celery context header to the exporter's bounds before
+  binding it, whatever a producer sent.
 ## [1.7.2] - 2026-11-18
 
 ### Changed

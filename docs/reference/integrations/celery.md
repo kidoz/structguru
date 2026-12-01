@@ -87,6 +87,14 @@ Mapping keys:
 If the context cannot be exported, the header is omitted. Publishing never
 fails because of the context.
 
+On the worker, an incoming `structguru_context` header is held to the same
+bounds before it is bound, whatever the producer sent: strings are cut at 1024
+characters, nesting at 8 levels, and containers at 100 items. Key redaction is
+left to the renderer when the task logs, as for any context field. A
+propagated key named `service`, `stack`, or `exception` becomes that field of
+the task's records, so for producers you do not control, pass `context_keys`
+as an allow-list.
+
 ## API
 
 ::: structguru.integrations.celery

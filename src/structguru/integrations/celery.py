@@ -196,6 +196,26 @@ def _normalize_keys(context_keys: Sequence[str] | None) -> frozenset[str] | None
     return frozenset(context_keys)
 
 
+def _import_context(ctx: Any, selected_keys: frozenset[str] | None) -> dict[str, Any]:
+    """Bound a propagated context the way the producer bounded it.
+
+    A header is broker data: a producer that is hostile, compromised, or
+    running another version may send oversized values, deep nesting, or more
+    items than the export limits allow. Hold it to the same bounds before
+    binding, so one header cannot put megabytes on every record a task logs.
+    Key redaction is left to the renderer, as for any context field.
+    """
+    if not isinstance(ctx, Mapping):
+        return {}
+    selected = {
+        key: value
+        for key, value in ctx.items()
+        if isinstance(key, str) and (selected_keys is None or key in selected_keys)
+    }
+    bounded = _export_value(selected, frozenset(), 0, None)
+    return bounded if isinstance(bounded, dict) else {}
+
+
 def setup_celery_logging(
     *,
     propagate_context: bool = True,
@@ -227,7 +247,8 @@ def setup_celery_logging(
     ``[REDACTED]`` before the header reaches the broker. Active sensitive patterns
     apply to exported keys, strings, and decimal integers before truncation.
     If the context cannot be exported, the header is omitted; publishing never
-    fails because of it.
+    fails because of it. An incoming header is held to the same bounds before
+    it is bound, whatever a producer put in it.
 
     Eager tasks inherit the selected caller context when propagation is enabled
     and restore the caller context on exit. Worker tasks start with clean context;
@@ -303,14 +324,10 @@ def setup_celery_logging(
                     headers = getattr(request, "headers", None)
                     if isinstance(headers, dict):
                         ctx = headers.get(_HEADER_KEY)
-                if isinstance(ctx, dict):
-                    bind_contextvars(
-                        **{
-                            k: v
-                            for k, v in ctx.items()
-                            if isinstance(k, str) and (selected_keys is None or k in selected_keys)
-                        }
-                    )
+                if isinstance(ctx, Mapping):
+                    # The header is broker data: a hostile or mismatched
+                    # producer is held to the same bounds as the export.
+                    bind_contextvars(**_import_context(ctx, selected_keys))
 
             # A producer may itself be a task. Its propagated identity must never
             # replace the consumer's identity; correlation fields still propagate.

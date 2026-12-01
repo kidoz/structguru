@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import enum
+import json
 import subprocess
 import sys
 import textwrap
@@ -584,6 +585,62 @@ def test_worker_applies_local_selection_to_remote_headers(keys: list[str]) -> No
         if keys:
             expected["request_id"] = "remote"
         assert get_contextvars() == expected
+    finally:
+        signals.task_postrun.send(sender=None)
+
+
+def test_worker_holds_remote_headers_to_the_export_bounds() -> None:
+    """A header is broker data: whatever a producer put in it is bounded before binding.
+
+    A hostile or mismatched producer could otherwise put megabytes on every
+    record the task logs.
+    """
+    from structguru.integrations.celery import _MAX_DEPTH, _MAX_ITEMS, _MAX_STR
+
+    signals = _dispatch_signals()
+    deep: Any = "leaf"
+    for _ in range(20):
+        deep = [deep]
+    header = {
+        "blob": "x" * 500_000,
+        "deep": deep,
+        "items": list(range(500)),
+        "mapping": {f"k{index}": index for index in range(500)},
+        "request_id": "r",
+    }
+    task = SimpleNamespace(
+        name="worker",
+        request=SimpleNamespace(is_eager=False, headers={"structguru_context": header}),
+    )
+    try:
+        signals.task_prerun.send(sender=None, task=task, task_id="t1")
+        bound = get_contextvars()
+    finally:
+        signals.task_postrun.send(sender=None)
+    assert len(bound["blob"]) <= _MAX_STR + 32
+    assert bound["blob"].startswith("x" * 100)
+    assert len(bound["items"]) == _MAX_ITEMS
+    assert len(bound["mapping"]) == _MAX_ITEMS
+    nested, depth = bound["deep"], 0
+    while isinstance(nested, list):
+        [nested] = nested
+        depth += 1
+    # The top-level mapping occupies depth 0, so one list level fewer remains.
+    assert (nested, depth) == ("<max depth exceeded>", _MAX_DEPTH - 1)
+    assert bound["request_id"] == "r"
+    assert len(json.dumps(bound)) < 50_000
+
+
+@pytest.mark.parametrize("header", ["text", 7, ["list"], None])
+def test_worker_ignores_a_propagated_context_that_is_not_a_mapping(header: Any) -> None:
+    signals = _dispatch_signals()
+    task = SimpleNamespace(
+        name="worker",
+        request=SimpleNamespace(is_eager=False, headers={"structguru_context": header}),
+    )
+    try:
+        signals.task_prerun.send(sender=None, task=task, task_id="t1")
+        assert get_contextvars() == {"task_id": "t1", "task_name": "worker"}
     finally:
         signals.task_postrun.send(sender=None)
 
