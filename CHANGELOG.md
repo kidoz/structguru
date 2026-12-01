@@ -17,6 +17,8 @@ All notable changes to this project are documented here. The format is based on
   spellings such as `client_secret`, `secret_key`, `auth_token`, `id_token`,
   `session_key`, `passphrase`, and `x-api-key`. Matching stays whole-name.
 - Treat a blank environment value as unset instead of failing the import.
+- Escape every invisible Unicode format character in console output. The
+  zero-width joiners and the soft hyphen stay literal.
 ## [1.7.2] - 2026-11-18
 
 ### Changed

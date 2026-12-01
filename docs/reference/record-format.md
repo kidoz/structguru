@@ -99,9 +99,15 @@ mapping, `:`, `,`, `{`, and `}` also cause quoting.
 ### Escaping
 
 In every part of a console line (message, keys, values, stack, and exception
-lines), C0 and C1 control characters, U+2028, U+2029, and the bidirectional
-controls U+061C, U+200E, U+200F, U+202A–U+202E, and U+2066–U+2069 are escaped
-as `\n`, `\r`, `\t`, `\xNN` (code points up to U+00FF), or `\uNNNN`. In the
+lines), C0 and C1 control characters, U+2028, U+2029, and every format (`Cf`)
+character are escaped as `\n`, `\r`, `\t`, `\xNN` (code points up to U+00FF),
+`\uNNNN` (up to U+FFFF), or `\UNNNNNNNN`. The format characters include the
+bidirectional controls (U+061C, U+200E, U+200F, U+202A–U+202E,
+U+2066–U+206F), the invisible operators U+2060–U+2064, U+FEFF, the tag
+characters U+E0020–U+E007F, and the interlinear annotation characters
+U+FFF9–U+FFFB. Three are left as written because natural text uses them for
+meaning: the zero-width space, the zero-width non-joiner, the zero-width
+joiner (U+200B–U+200D), and the soft hyphen U+00AD. In the
 message, stack, and exception text, backslashes are written as is.
 
 ### Colors

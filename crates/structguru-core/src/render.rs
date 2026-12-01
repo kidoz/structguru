@@ -475,21 +475,43 @@ const ANSI_RESET: &str = "\x1b[0m";
 /// (manipulating the operator's terminal), a Unicode line or paragraph
 /// separator (a line break for `str.splitlines()` and many viewers), or a
 /// bidirectional formatting control (reordering how the rest of the line
-/// displays). Covers C0/C1 controls, U+2028, U+2029, and the bidi controls.
+/// displays). Covers C0/C1 controls, U+2028, U+2029, and every format (`Cf`)
+/// character except the ones natural text uses for meaning: the joiners
+/// U+200B–U+200D (emoji sequences, Arabic and Indic scripts) and the soft
+/// hyphen. The rest are invisible in any font, so a value could hide payload
+/// in them that a reader never sees.
 fn is_console_unsafe(ch: char) -> bool {
     ch.is_control()
         || matches!(
             ch,
             '\u{2028}'
                 | '\u{2029}'
+                | '\u{0600}'..='\u{0605}'
                 | '\u{061C}'
+                | '\u{06DD}'
+                | '\u{070F}'
+                | '\u{0890}'..='\u{0891}'
+                | '\u{08E2}'
+                | '\u{180E}'
                 | '\u{200E}'
                 | '\u{200F}'
                 | '\u{202A}'..='\u{202E}'
+                | '\u{2060}'..='\u{2064}'
                 | '\u{2066}'..='\u{206F}'
+                | '\u{FEFF}'
+                | '\u{FFF9}'..='\u{FFFB}'
+                | '\u{110BD}'
+                | '\u{110CD}'
+                | '\u{13430}'..='\u{1343F}'
+                | '\u{1BCA0}'..='\u{1BCA3}'
+                | '\u{1D173}'..='\u{1D17A}'
+                | '\u{E0001}'
+                | '\u{E0020}'..='\u{E007F}'
         )
 }
 
+/// `repr`-style text for one character, as Python spells it: `\xNN` up to
+/// U+00FF, `\uNNNN` up to U+FFFF, and `\UNNNNNNNN` beyond.
 fn push_char_escape(buf: &mut String, ch: char) {
     use std::fmt::Write;
     match ch {
@@ -499,8 +521,11 @@ fn push_char_escape(buf: &mut String, ch: char) {
         c if u32::from(c) <= 0xFF => {
             let _ = write!(buf, "\\x{:02x}", u32::from(c));
         }
-        c => {
+        c if u32::from(c) <= 0xFFFF => {
             let _ = write!(buf, "\\u{:04x}", u32::from(c));
+        }
+        c => {
+            let _ = write!(buf, "\\U{:08x}", u32::from(c));
         }
     }
 }
@@ -1460,6 +1485,68 @@ mod tests {
             line,
             r#"TS [INFO    ] m\u2029\u061c  "k\u202e"="a\u2028b"
   s\u2066"#,
+        );
+    }
+
+    #[test]
+    fn console_escapes_invisible_format_characters() {
+        for ch in [
+            '\u{0600}',
+            '\u{0605}',
+            '\u{06DD}',
+            '\u{070F}',
+            '\u{0890}',
+            '\u{08E2}',
+            '\u{180E}',
+            '\u{2060}',
+            '\u{2064}',
+            '\u{FEFF}',
+            '\u{FFF9}',
+            '\u{FFFB}',
+            '\u{110BD}',
+            '\u{1343F}',
+            '\u{1BCA0}',
+            '\u{1D17A}',
+            '\u{E0001}',
+            '\u{E0020}',
+            '\u{E0041}',
+            '\u{E007F}',
+        ] {
+            assert!(is_console_unsafe(ch), "U+{:04X}", u32::from(ch));
+        }
+        // The joiners and the soft hyphen carry meaning in natural text.
+        for ch in [
+            '\u{00AD}',
+            '\u{200B}',
+            '\u{200C}',
+            '\u{200D}',
+            'a',
+            'é',
+            '\u{1F600}',
+        ] {
+            assert!(!is_console_unsafe(ch), "U+{:04X}", u32::from(ch));
+        }
+        let fields = vec![(
+            "k".to_owned(),
+            Value::String("a\u{2060}b\u{FEFF}[S]\u{E0041}hidden\u{1D173}".to_owned()),
+        )];
+        let line = render_line_console(
+            fields,
+            "l",
+            "info",
+            "svc",
+            "m\u{E0001}\u{1F64D}",
+            false,
+            "TS",
+            None,
+            None,
+            None,
+            None,
+        );
+        assert_eq!(
+            line,
+            "TS [INFO    ] m\\U000e0001\u{1F64D}  \
+             k=\"a\\u2060b\\ufeff[S]\\U000e0041hidden\\U0001d173\""
         );
     }
 

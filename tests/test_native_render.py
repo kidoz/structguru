@@ -707,3 +707,53 @@ def test_console_escapes_deprecated_format_controls(codepoint: int) -> None:
     [line] = _runtime.drain_messages()
     assert char not in line
     assert f"\\u{codepoint:04x}" in line
+
+
+@pytest.mark.parametrize(
+    "codepoint",
+    [
+        0x0600,
+        0x06DD,
+        0x070F,
+        0x180E,
+        0x2060,
+        0x2064,
+        0xFEFF,
+        0xFFF9,
+        0x110BD,
+        0x13430,
+        0x1BCA0,
+        0x1D173,
+        0xE0001,
+        0xE0020,
+        0xE0041,
+        0xE007F,
+    ],
+)
+def test_console_escapes_invisible_format_characters(codepoint: int) -> None:
+    """Every format character invisible in any font is escaped.
+
+    Otherwise a value could hide payload in them that a reader never sees.
+    """
+    char = chr(codepoint)
+    structguru.configure(target="memory", format="console", colors=False)
+    structguru.logger.info(f"unsafe{char}message", value=f"unsafe{char}value")
+    _runtime.flush()
+    [line] = _runtime.drain_messages()
+    assert char not in line
+    prefix = f"\\u{codepoint:04x}" if codepoint <= 0xFFFF else f"\\U{codepoint:08x}"
+    assert prefix in line
+
+
+@pytest.mark.parametrize("codepoint", [0x00AD, 0x200B, 0x200C, 0x200D])
+def test_console_keeps_natural_text_joiners_literal(codepoint: int) -> None:
+    """The soft hyphen and the three joiners carry meaning and stay as written.
+
+    Emoji sequences and Arabic and Indic scripts use them between characters.
+    """
+    char = chr(codepoint)
+    structguru.configure(target="memory", format="console", colors=False)
+    structguru.logger.info(f"natural{char}text")
+    _runtime.flush()
+    [line] = _runtime.drain_messages()
+    assert f"natural{char}text" in line
