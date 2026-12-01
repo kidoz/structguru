@@ -7,6 +7,7 @@ use crate::rendering::{RedactionConfig, RuntimeConfig, render_record};
 use pyo3::exceptions::{PyRuntimeError, PyValueError};
 use pyo3::prelude::*;
 use pyo3::types::{PyAny, PyDict, PyString};
+use std::time::Duration;
 use structguru_core::StringWriter;
 
 #[pyclass(name = "_NativeStringWriter")]
@@ -101,6 +102,7 @@ impl NativeStringWriter {
         file_max_bytes=0,
         file_backup_count=0,
         also_stdout=false,
+        lock_timeout=10.0,
     ))]
     fn new(
         py: Python<'_>,
@@ -112,9 +114,15 @@ impl NativeStringWriter {
         file_max_bytes: usize,
         file_backup_count: usize,
         also_stdout: bool,
+        // Seconds to wait for the log file's sidecar lock when another
+        // process holds it; configured writers pass the stall bound.
+        lock_timeout: f64,
     ) -> PyResult<Self> {
         use structguru_core::{MultiSink, RotatingFileSink, SinkError, StdoutSink, StringSink};
 
+        let lock_timeout = Duration::try_from_secs_f64(lock_timeout).map_err(|_| {
+            PyValueError::new_err("lock_timeout must be a non-negative number of seconds")
+        })?;
         // File creation and sidecar lock acquisition can block. Keep only
         // Rust-owned arguments across detachment so other Python threads can
         // keep running (and logging through the current runtime) during setup.
@@ -126,7 +134,12 @@ impl NativeStringWriter {
                 let mut sinks: Vec<Box<dyn StringSink>> = Vec::new();
 
                 if let Some(path) = &file_path {
-                    let file = RotatingFileSink::new(path, file_max_bytes, file_backup_count)?;
+                    let file = RotatingFileSink::with_lock_timeout(
+                        path,
+                        file_max_bytes,
+                        file_backup_count,
+                        lock_timeout,
+                    )?;
                     sinks.push(Box::new(file));
                 }
                 if also_stdout {

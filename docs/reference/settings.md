@@ -17,7 +17,7 @@ described in [Resolution order](configuration.md#resolution-order).
 | `format` | `str` | `"json"` | `STRUCTGURU_FORMAT` | Renderer: `"json"` or `"console"`. See [Record format](record-format.md). |
 | `colors` | `bool \| None` | `None` | none | ANSI colors in console output. `None` uses `sys.stdout.isatty()` at configuration time. Ignored for JSON. |
 | `target` | `str` | `"stdout"` | `STRUCTGURU_TARGET` | Destination of the native writer when `file_path` is unset: `"stdout"`, `"null"` (discard), or `"memory"` (in-process buffer). |
-| `file_path` | `str \| None` | `None` | none | Path of a native rotating file sink. When set, the file replaces `target`. |
+| `file_path` | `str \| None` | `None` | none | Path of a native rotating file sink. When set, the file replaces `target`. Opening waits at most 10 seconds for the file's sidecar lock if another process holds it, then raises `ValueError`. |
 | `file_max_bytes` | `int` (>= 0) | `52428800` (50 MiB) | none | Size at which the file rotates. `0` disables rotation. |
 | `file_backup_count` | `int` (>= 0) | `5` | none | Number of rotated files kept (`path.1` to `path.N`). `0` disables rotation. |
 | `also_stdout` | `bool` | `False` | none | Also write every record to stdout. Without `file_path`, the writer writes to stdout whatever `target` is. |

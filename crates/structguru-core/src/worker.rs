@@ -359,12 +359,25 @@ fn file_identity(meta: &fs::Metadata) -> Option<(u64, u64)> {
 }
 
 impl RotatingFileSink {
-    /// Open `path` for append (created if missing). Parent directories are
-    /// created if they do not exist (a small convenience over CPython).
+    /// Like [`Self::with_lock_timeout`] with the documented stall bound (10 s).
     pub fn new(
         path: impl Into<PathBuf>,
         max_bytes: usize,
         backup_count: usize,
+    ) -> Result<Self, SinkError> {
+        Self::with_lock_timeout(path, max_bytes, backup_count, Duration::from_secs(10))
+    }
+
+    /// Open `path` for append (created if missing), waiting at most
+    /// `lock_timeout` for the sidecar lock. Parent directories are created if
+    /// they do not exist (a small convenience over CPython). A holder that
+    /// never releases it, such as a sibling worker stopped inside its write
+    /// section, is an error instead of a wait without end.
+    pub fn with_lock_timeout(
+        path: impl Into<PathBuf>,
+        max_bytes: usize,
+        backup_count: usize,
+        lock_timeout: Duration,
     ) -> Result<Self, SinkError> {
         let path =
             std::path::absolute(path.into()).map_err(|err| SinkError::new(err.to_string()))?;
@@ -374,7 +387,7 @@ impl RotatingFileSink {
             fs::create_dir_all(parent).map_err(|err| SinkError::new(err.to_string()))?;
         }
         let lock_file = open_lock(&path)?;
-        lock_exclusive(&lock_file)?;
+        lock_exclusive_within(&lock_file, lock_timeout)?;
         let opened = open_append(&path);
         let unlock_result = File::unlock(&lock_file);
         let file = opened?;
@@ -546,6 +559,32 @@ fn lock_exclusive(lock_file: &File) -> Result<(), SinkError> {
     loop {
         match lock_file.lock() {
             Err(err) if err.kind() == ErrorKind::Interrupted => continue,
+            result => return result.map_err(|err| SinkError::new(err.to_string())),
+        }
+    }
+}
+
+/// How often a waiting opener re-tests the sidecar lock.
+const LOCK_POLL_INTERVAL: Duration = Duration::from_millis(10);
+
+/// Take the sidecar lock, giving up after `timeout` instead of waiting
+/// forever behind a holder that is stopped.
+fn lock_exclusive_within(lock_file: &File, timeout: Duration) -> Result<(), SinkError> {
+    use std::fs::TryLockError;
+
+    let deadline = Instant::now() + timeout;
+    loop {
+        match lock_file.try_lock() {
+            Err(TryLockError::WouldBlock) => {
+                if Instant::now() >= deadline {
+                    return Err(SinkError::new(
+                        "timed out waiting for another process to release the log file lock",
+                    ));
+                }
+                thread::sleep(LOCK_POLL_INTERVAL);
+            }
+            // A signal interrupted the attempt, which made no decision.
+            Err(TryLockError::Error(ref err)) if err.kind() == ErrorKind::Interrupted => {}
             result => return result.map_err(|err| SinkError::new(err.to_string())),
         }
     }

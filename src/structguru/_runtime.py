@@ -166,6 +166,7 @@ class _RustModule(Protocol):
         file_max_bytes: int = ...,
         file_backup_count: int = ...,
         also_stdout: bool = ...,
+        lock_timeout: float = ...,
     ) -> _NativeWriter: ...
 
 
@@ -747,6 +748,9 @@ def _new_writer(settings: Settings) -> _NativeWriter:
         file_max_bytes=settings.file_max_bytes,
         file_backup_count=settings.file_backup_count,
         also_stdout=settings.also_stdout,
+        # Another process holding the sidecar lock for this long is treated
+        # like a stalled sink: an error for configure(), not a wait without end.
+        lock_timeout=_CALLABLE_STALL_TIMEOUT,
     )
 
 

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 import signal
 import subprocess
 import sys
@@ -9,6 +10,9 @@ from pathlib import Path
 
 import pytest
 import structguru._rust as rust
+
+import structguru
+from structguru import _runtime
 
 
 @pytest.mark.parametrize("fused", [False, True])
@@ -280,3 +284,34 @@ def test_flush_stall_timeout_abandons_a_writer_that_makes_no_progress() -> None:
         assert writer.close() == 0
     finally:
         writer.close()
+
+
+@pytest.mark.skipif(os.name != "posix", reason="the sidecar lock is a POSIX lock")
+def test_opening_a_log_file_gives_up_on_a_held_sidecar_lock(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A holder that never releases the sidecar lock is an error, not a wait.
+
+    A sibling worker stopped inside its write section, or the parent's stalled
+    writer during fork(), used to block configure() without end.
+    """
+    fcntl = pytest.importorskip("fcntl")
+    path = tmp_path / "app.log"
+    _runtime.configure(target="memory")
+    previous = _runtime.current_runtime()
+    monkeypatch.setattr(_runtime, "_CALLABLE_STALL_TIMEOUT", 0.2)
+
+    with open(f"{path}.lock", "w") as holder:
+        fcntl.flock(holder, fcntl.LOCK_EX)
+        started = time.monotonic()
+        with pytest.raises(ValueError, match="log file lock"):
+            _runtime.configure(file_path=str(path))
+        elapsed = time.monotonic() - started
+
+    assert elapsed >= 0.15
+    assert _runtime.current_runtime() is previous
+    # Once the holder releases the lock, the same path opens as usual.
+    _runtime.configure(file_path=str(path))
+    structguru.logger.info("opened")
+    _runtime.flush()
+    assert "opened" in path.read_text(encoding="utf-8")

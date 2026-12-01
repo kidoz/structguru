@@ -122,6 +122,10 @@ settings above, and levels are filtered by `level` and `set_level()`.
 - No structguru diagnostic waits on stderr. When stderr is a pipe nobody
   reads, warnings are dropped instead of written, so a full pipe shared with
   stdout cannot keep a logging call, `flush()`, or `shutdown()` blocked.
+- `configure()` and `update()` that open a log file wait at most 10 seconds
+  for another process to release the file's sidecar lock (`.lock`), then
+  raise `ValueError` and leave the active runtime untouched. A forked child
+  that cannot take the lock in that time disables logging instead.
 - A stdout pipe that another process left in non-blocking mode is written like
   a blocking one: when the pipe is full the writer waits for room instead of
   dropping the record.

@@ -46,6 +46,8 @@ All notable changes to this project are documented here. The format is based on
   sinks, instead of printing a standard-library error report per record.
 - Bound by the stall timeout the wait that `logger.remove()` keeps for a stuck
   raw standard-library delivery.
+- Bound the wait for a log file's sidecar lock in `configure()` and in forked
+  children.
 ## [1.7.2] - 2026-11-18
 
 ### Changed
