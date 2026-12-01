@@ -38,6 +38,8 @@ All notable changes to this project are documented here. The format is based on
   sink no longer stalls the delivery thread.
 - Make `setup_flask_logging()` idempotent. A second call used to leave request
   fields bound on the thread after each request.
+- Key the rate limiter by a fixed-size digest, so that large unique messages
+  no longer grow its memory.
 ## [1.7.2] - 2026-11-18
 
 ### Changed

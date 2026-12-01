@@ -192,9 +192,10 @@ transport drops, so the two kinds of loss stay distinguishable.
 Keying the rate limiter on the formatted message has a consequence worth
 knowing. A message that embeds an ID or a counter produces a new key for
 every record, so it is effectively never limited. The limiter's table holds at
-most 8192 keys and, when full, evicts the keys seen least recently, so such
-messages cannot grow memory either, while keys that are being limited right
-now stay. `sample_max_level` limits sampling to
+most 8192 keys, each stored as a fixed-size digest rather than the message
+itself, and, when full, evicts the keys seen least recently, so such messages
+cannot grow memory however long they are, while keys that are being limited
+right now stay. `sample_max_level` limits sampling to
 records at or below a level, so more severe records always pass. See
 [Sample and rate-limit logs](../how-to/sample-and-rate-limit.md).
 

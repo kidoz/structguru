@@ -5,6 +5,7 @@
 //! rate-limited), separate from the writer's transport-level `dropped` counter.
 
 use std::collections::{HashMap, VecDeque};
+use std::hash::{DefaultHasher, Hash, Hasher};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
@@ -76,13 +77,32 @@ impl RecordFilter for Sampler {
 /// evicted so a stream of unique messages cannot grow memory for a period.
 pub const RATE_LIMIT_MAX_KEYS: usize = 8192;
 
+/// Fixed-size identity of one rate-limit key (the formatted message).
+///
+/// The table holds at most `max_keys` entries, but a message of any length
+/// used to be its own key, so a stream of large unique messages grew memory
+/// with their size and eviction copied every one of them. A 128-bit digest
+/// keeps both independent of the message; two messages sharing a digest is a
+/// 2^-128 coincidence that could only group them under one limit.
+fn key_id(key: &str) -> u128 {
+    let mut low = DefaultHasher::new();
+    key.hash(&mut low);
+    // A salted second pass: the halves share no prefix.
+    let mut high = DefaultHasher::new();
+    high.write_u64(0x5374_7275_6374_6775);
+    key.hash(&mut high);
+    u128::from(low.finish()) | (u128::from(high.finish()) << 64)
+}
+
 /// Sliding-window rate limiter keyed by the formatted message.
 ///
 /// Allows at most `max_count` records per key within `period`. Stale buckets are
 /// pruned lazily on access and periodically garbage-collected, mirroring the
 /// Python `RateLimitingProcessor` semantics. The key table is capped at
 /// `max_keys` entries; when a new key would exceed it, stale buckets are swept
-/// and then the least recently seen tenth of the table is evicted.
+/// and then the least recently seen tenth of the table is evicted. Each entry
+/// stores a [`key_id`] digest, never the message, so the table's memory does
+/// not depend on how long the messages are.
 pub struct RateLimiter {
     max_count: usize,
     period: Duration,
@@ -99,8 +119,8 @@ struct Bucket {
 }
 
 struct RateLimiterState {
-    /// Per-key sliding-window timestamps.
-    timestamps: HashMap<String, Bucket>,
+    /// Per-key sliding-window timestamps, by message digest.
+    timestamps: HashMap<u128, Bucket>,
     /// Bounded GC frequency so sweeping does not dominate the hot path.
     cleanup_counter: u64,
     cleanup_interval: u64,
@@ -127,6 +147,7 @@ impl RateLimiter {
     }
 
     fn allow_key(&self, key: &str, now: Instant) -> Decision {
+        let id = key_id(key);
         let mut state = self
             .buckets
             .lock()
@@ -135,14 +156,14 @@ impl RateLimiter {
 
         // Prune the candidate bucket up to the window edge.
         if let Some(cutoff) = cutoff
-            && let Some(bucket) = state.timestamps.get_mut(key)
+            && let Some(bucket) = state.timestamps.get_mut(&id)
         {
             while bucket.hits.front().is_some_and(|&t| t <= cutoff) {
                 bucket.hits.pop_front();
             }
         }
 
-        if !state.timestamps.contains_key(key) && state.timestamps.len() >= self.max_keys {
+        if !state.timestamps.contains_key(&id) && state.timestamps.len() >= self.max_keys {
             if let Some(cutoff) = cutoff {
                 sweep_stale(&mut state, cutoff);
             }
@@ -150,7 +171,7 @@ impl RateLimiter {
                 evict_least_recent(&mut state, self.max_keys - self.max_keys / 10);
             }
         }
-        let bucket = state.timestamps.entry(key.to_owned()).or_default();
+        let bucket = state.timestamps.entry(id).or_default();
         bucket.last_seen = Some(now);
         if bucket.hits.len() >= self.max_count {
             return Decision::Drop;
@@ -190,15 +211,17 @@ fn sweep_stale(state: &mut RateLimiterState, cutoff: Instant) {
 }
 
 /// Shrink the key table to `keep` entries, dropping those seen least recently.
+/// Keys are digests, so selecting them allocates one small vector and copies
+/// no message text.
 fn evict_least_recent(state: &mut RateLimiterState, keep: usize) {
     let excess = state.timestamps.len().saturating_sub(keep);
     if excess == 0 {
         return;
     }
-    let mut by_age: Vec<(Option<Instant>, String)> = state
+    let mut by_age: Vec<(Option<Instant>, u128)> = state
         .timestamps
         .iter()
-        .map(|(key, bucket)| (bucket.last_seen, key.clone()))
+        .map(|(key, bucket)| (bucket.last_seen, *key))
         .collect();
     by_age.sort_unstable_by_key(|(last, _)| *last);
     for (_, key) in by_age.into_iter().take(excess) {
@@ -430,6 +453,17 @@ mod tests {
         // alpha is exhausted; beta is independent.
         assert_eq!(r.allow_key("alpha", now), Decision::Drop);
         assert_eq!(r.allow_key("beta", now), Decision::Drop);
+    }
+
+    #[test]
+    fn rate_limiter_digests_group_identical_messages_only() {
+        let id = key_id("request id=1");
+        assert_eq!(id, key_id("request id=1"));
+        assert_ne!(id, key_id("request id=2"));
+        assert_ne!(id, key_id("request id=1 "));
+        assert_ne!(key_id("a"), key_id("b"));
+        // The table key is a fixed-size digest, never the message text.
+        assert_eq!(std::mem::size_of_val(&id), 16);
     }
 
     #[test]
