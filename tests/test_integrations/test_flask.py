@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import io
+import json
 
 import pytest
 from conftest import configure
 
+import structguru
 from structguru._contextvars import get_contextvars
 from structguru.integrations.flask import setup_flask_logging
 
@@ -71,6 +73,27 @@ class TestSetupFlaskLogging:
         seen = app.extensions["_structguru_seen"]["ping"]
         assert seen["request_id"] == "caller-123"
         assert "caller-123" in buf.getvalue()
+
+    def test_second_setup_is_a_no_op_and_leaves_no_request_context(self) -> None:
+        # An app factory and an extension's init_app can both set it up. A
+        # second set of hooks used to leave the request fields bound on the
+        # thread after the request, so they attached to unrelated later logs.
+        buf = io.StringIO()
+        configure(service="test", level="DEBUG", stream=buf)
+        app = _build_app()
+        setup_flask_logging(app)
+
+        response = app.test_client().get("/ping", headers={"X-Request-ID": "caller-123"})
+
+        assert response.headers["X-Request-ID"] == "caller-123"
+        assert buf.getvalue().count("Request completed") == 1
+        assert get_contextvars() == {}
+        buf.seek(0)
+        buf.truncate()
+        structguru.logger.info("background work")
+        record = json.loads(buf.getvalue())
+        assert record["message"] == "background work"
+        assert "request_id" not in record
 
     def test_rejects_malformed_inbound_id(self) -> None:
         configure(service="test", level="DEBUG", stream=io.StringIO())

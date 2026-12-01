@@ -18,6 +18,9 @@ setup_flask_logging(app, request_id_header="X-Request-ID")
 | `log_request` | `bool` | `True` | Log one summary record per request. |
 | `logger_name` | `str` | `"structguru.flask"` | `logger` field of the request summary. |
 
+Calling it again for the same application does nothing, as when an app factory
+and an extension's `init_app` both set it up. The first call's options stay.
+
 ## Registered hooks
 
 | Hook | Position | Action |

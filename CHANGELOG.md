@@ -36,6 +36,8 @@ All notable changes to this project are documented here. The format is based on
 - Stop `shutdown()` and `flush()` from hanging when stderr is a pipe nobody
   reads. structguru's warnings never wait on stderr, and a failing callable
   sink no longer stalls the delivery thread.
+- Make `setup_flask_logging()` idempotent. A second call used to leave request
+  fields bound on the thread after each request.
 ## [1.7.2] - 2026-11-18
 
 ### Changed

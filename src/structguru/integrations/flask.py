@@ -68,7 +68,15 @@ def setup_flask_logging(
     ``after_request`` hook fails and Flask answers with a 500 instead, the
     summary reports the 500. Without signal support (Flask before 2.3 without
     blinker) it is logged when the response is returned.
+
+    Calling it again for the same application does nothing, as when an app
+    factory and an extension's ``init_app`` both set it up.
     """
+    if "structguru.flask" in app.extensions:
+        # A second set of hooks would restore the request fields the other set
+        # bound as the enclosing context, and leave them bound on the thread.
+        return
+    app.extensions["structguru.flask"] = None
     log = Logger(name=logger_name)
 
     def _bind_request_context() -> None:
