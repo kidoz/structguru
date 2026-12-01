@@ -6,6 +6,7 @@ import subprocess
 import sys
 import textwrap
 import time
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -315,3 +316,24 @@ def test_opening_a_log_file_gives_up_on_a_held_sidecar_lock(
     structguru.logger.info("opened")
     _runtime.flush()
     assert "opened" in path.read_text(encoding="utf-8")
+
+
+def test_configure_maxsize_zero_removes_the_queue_bound(monkeypatch: pytest.MonkeyPatch) -> None:
+    """`maxsize=0` is the explicit opt-in to an unbounded queue."""
+    _runtime.configure(target="memory", overflow="drop", maxsize=0)
+    state = _runtime.current_runtime()
+    assert state is not None
+    assert state.writer.maxsize == 0
+
+    # A paused writer with that bound accepts every record while it is paused.
+    state.writer.close()
+    paused = rust._NativeStringWriter(0, paused=True)
+    monkeypatch.setattr(_runtime, "_runtime", replace(state, writer=paused))
+    for index in range(5000):
+        structguru.logger.info("unbounded {index}", index=index)
+    metrics = paused.metrics()
+    assert metrics["dropped"] == 0
+    assert metrics["depth"] == 5000
+    paused.resume()
+    assert paused.flush() == 0
+    assert len(_runtime.drain_messages()) == 5000

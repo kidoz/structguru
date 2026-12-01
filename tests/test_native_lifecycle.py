@@ -14,6 +14,7 @@ import time
 import warnings
 from dataclasses import replace
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -263,6 +264,78 @@ def test_full_queue_is_not_reclassified_when_writer_closes(
     assert writer.metrics()["dropped"] == 1
     assert writer.metrics()["written"] == 1
     assert structguru.lifecycle_metrics() == before
+
+
+def _paused_one_slot_writer(monkeypatch: pytest.MonkeyPatch, **changes: Any) -> Any:
+    """Configure drop mode on a paused one-slot writer: the first record fills it."""
+    _runtime.configure(target="memory", overflow="drop", **changes)
+    state = _runtime.current_runtime()
+    assert state is not None and _runtime._RUST is not None
+    state.writer.close()
+    writer = _runtime._RUST._NativeStringWriter(1, paused=True)
+    monkeypatch.setattr(_runtime, "_runtime", replace(state, writer=writer))
+    _runtime._reset_drop_count()
+    return writer
+
+
+def test_queue_dropped_record_still_reaches_stream_callable_and_sentry_sinks(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """An overflow drop in drop mode is a loss for the writer's destination only.
+
+    The stream sink, the callable sinks, and the Sentry hook still receive the
+    record, and the callable queue does not count it as dropped.
+    """
+    stream = io.StringIO()
+    lines: list[str] = []
+    events: list[str] = []
+    writer = _paused_one_slot_writer(
+        monkeypatch,
+        stream_sink=stream,
+        callable_sinks=[lines.append],
+        sentry_processor=lambda _logger, method, event: events.append(event["event"]),
+    )
+    try:
+        with pytest.warns(UserWarning, match="queue full"):
+            structguru.logger.info("accepted")
+            structguru.logger.info("dropped by the native queue")
+        assert _runtime._callable_dispatcher.flush(stall_timeout=3) == 0
+    finally:
+        writer.resume()
+        writer.close()
+
+    assert writer.metrics()["dropped"] == 1
+    expected = ["accepted", "dropped by the native queue"]
+    assert [json.loads(line)["message"] for line in lines] == expected
+    assert stream.getvalue().count("dropped by the native queue") == 1
+    assert events == expected
+    metrics = _runtime.writer_metrics()
+    assert metrics is not None and metrics["callable_dropped"] == 0
+
+
+def test_queue_full_warning_is_emitted_for_the_first_and_every_thousandth_drop(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The queue-full warning is rate-limited to the first drop and every 1000th."""
+    writer = _paused_one_slot_writer(monkeypatch)
+    try:
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            structguru.logger.info("accepted")
+            for _ in range(2500):
+                structguru.logger.info("dropped")
+    finally:
+        writer.resume()
+        writer.close()
+
+    # The writer's own warning, as distinct from the callable queue's.
+    drops = [
+        int(str(warning.message).split("dropped ")[1].split(" ")[0])
+        for warning in caught
+        if "native logging dropped" in str(warning.message)
+    ]
+    assert drops == [1, 1000, 2000], [str(warning.message) for warning in caught]
+    assert writer.metrics()["dropped"] == 2500
 
 
 @pytest.mark.skipif(not hasattr(os, "fork"), reason="requires POSIX fork")
