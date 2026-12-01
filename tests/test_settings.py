@@ -23,6 +23,7 @@ from structguru import (
     shutdown,
     update,
 )
+from structguru._native_env import autoconfigure_from_env
 
 
 @pytest.fixture(autouse=True)
@@ -345,6 +346,50 @@ def test_import_accepts_a_numeric_level_environment_value() -> None:
     )
     assert result.returncode == 0, result.stderr
     assert result.stdout.strip() == "10"
+
+
+@pytest.mark.parametrize("value", ["", "   "])
+def test_blank_environment_values_count_as_unset(value: str) -> None:
+    """An empty placeholder in a deployment manifest must not fail the import.
+
+    ``LOG_LEVEL`` in particular is a generic name that other tooling sets.
+    """
+    for name in (
+        "STRUCTGURU_LEVEL",
+        "STRUCTGURU_SERVICE",
+        "STRUCTGURU_TARGET",
+        "STRUCTGURU_FORMAT",
+        "STRUCTGURU_SAMPLE_RATE",
+        "STRUCTGURU_RATE_LIMIT",
+    ):
+        assert Settings.from_env({name: value}) == Settings(), name
+    # A blank preferred name falls through to the next name for the option.
+    assert Settings.from_env({"STRUCTGURU_LEVEL": value, "LOG_LEVEL": "debug"}).level == "DEBUG"
+    assert autoconfigure_from_env({"STRUCTGURU_AUTOCONFIGURE": value}) is True
+    legacy = {"STRUCTGURU_AUTOCONFIGURE": value, "STRUCTGURU_LEGACY": "1"}
+    assert autoconfigure_from_env(legacy) is False
+
+
+def test_import_ignores_blank_environment_values() -> None:
+    environ = {
+        name: ""
+        for name in (
+            "LOG_LEVEL",
+            "STRUCTGURU_FORMAT",
+            "STRUCTGURU_TARGET",
+            "STRUCTGURU_SAMPLE_RATE",
+            "STRUCTGURU_RATE_LIMIT",
+            "STRUCTGURU_AUTOCONFIGURE",
+        )
+    }
+    result = subprocess.run(
+        [sys.executable, "-B", "-c", "import structguru; assert structguru.get_config()"],
+        env={**os.environ, **environ},
+        capture_output=True,
+        text=True,
+        timeout=10,
+    )
+    assert result.returncode == 0, result.stderr
 
 
 def test_atexit_handlers_registered_before_explicit_configure_still_log() -> None:

@@ -127,9 +127,10 @@ Rules:
   an invalid environment value. `STRUCTGURU_RATE_LIMIT` is skipped only when
   both `rate_limit_max` and `rate_limit_period` are passed; otherwise the part
   that is not passed is taken from it.
-- An empty value is not treated as unset. An empty `STRUCTGURU_SERVICE`
-  sets an empty service name, an empty `STRUCTGURU_LEGACY` is ignored, and an
-  empty value of any other variable in the table raises `ValueError`.
+- A blank value (empty or whitespace only) counts as unset: the setting keeps
+  its default, and a fallback name still applies, as when a deployment
+  manifest leaves a variable as an empty placeholder. Surrounding whitespace
+  is otherwise kept as part of a value.
 - Invalid values raise `ValueError`. During import-time configuration, the
   error propagates from `import structguru`.
 - `STRUCTGURU_AUTOCONFIGURE` controls import only. When it is absent,

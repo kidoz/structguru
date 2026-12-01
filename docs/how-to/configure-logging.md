@@ -99,7 +99,11 @@ configure(level="DEBUG")  # service, format, and rate limit still come from the 
 ```
 
 An invalid value fails the import with an actionable exception, so a deployment
-cannot start with logging silently disabled. File output, redaction, exception
+cannot start with logging silently disabled. A blank value (empty or
+whitespace only) counts as unset instead, so an empty placeholder in a
+deployment manifest is ignored and the fallback name or the default applies.
+`LOG_LEVEL` is a generic name that other tooling may set; `STRUCTGURU_LEVEL`
+wins over it. File output, redaction, exception
 formatting, and the other options are set from Python only. The standard-library
 bridge has its own `STRUCTGURU_STDLIB_*` variables; see
 [Capture standard-library logging](capture-stdlib-logging.md).

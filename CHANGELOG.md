@@ -16,6 +16,7 @@ All notable changes to this project are documented here. The format is based on
 - Extend the default sensitive keys from 14 to 28 names, adding common
   spellings such as `client_secret`, `secret_key`, `auth_token`, `id_token`,
   `session_key`, `passphrase`, and `x-api-key`. Matching stays whole-name.
+- Treat a blank environment value as unset instead of failing the import.
 ## [1.7.2] - 2026-11-18
 
 ### Changed

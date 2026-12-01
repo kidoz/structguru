@@ -7,9 +7,13 @@ from typing import Any
 
 
 def autoconfigure_from_env(environ: Mapping[str, str]) -> bool:
-    """Resolve the import-time switch, preferring its descriptive name."""
-    if "STRUCTGURU_AUTOCONFIGURE" in environ:
-        value = environ["STRUCTGURU_AUTOCONFIGURE"].strip().lower()
+    """Resolve the import-time switch, preferring its descriptive name.
+
+    A blank value counts as unset, as an empty placeholder in a deployment
+    manifest would leave it.
+    """
+    value = environ.get("STRUCTGURU_AUTOCONFIGURE", "").strip().lower()
+    if value:
         if value in ("1", "true", "yes", "on"):
             return True
         if value in ("0", "false", "no", "off"):
@@ -22,7 +26,12 @@ def autoconfigure_from_env(environ: Mapping[str, str]) -> bool:
 def native_options_from_env(
     environ: Mapping[str, str], overrides: Mapping[str, Any]
 ) -> dict[str, Any]:
-    """Read supported native options without parsing explicitly overridden values."""
+    """Read supported native options without parsing explicitly overridden values.
+
+    A variable that is set to a blank value counts as unset, so the next name
+    for the same option, or the default, applies. Only ``STRUCTGURU_SERVICE``
+    keeps surrounding whitespace, as part of its value.
+    """
     config: dict[str, Any] = {}
     for field, names in (
         ("service", ("STRUCTGURU_SERVICE",)),
@@ -34,25 +43,27 @@ def native_options_from_env(
         if field in overrides:
             continue
         for name in names:
-            if name in environ:
-                value = environ[name]
-                if field == "sample_rate":
-                    try:
-                        config[field] = float(value)
-                    except ValueError as exc:
-                        msg = f"{name} must be a number, got {value!r}"
-                        raise ValueError(msg) from exc
-                elif field == "level" and value.strip().isascii() and value.strip().isdigit():
-                    # A numeric threshold, as configure(level=10) accepts.
-                    config[field] = int(value)
-                else:
-                    config[field] = value
-                break
+            value = environ.get(name)
+            if value is None or not value.strip():
+                continue
+            if field == "sample_rate":
+                try:
+                    config[field] = float(value)
+                except ValueError as exc:
+                    msg = f"{name} must be a number, got {value!r}"
+                    raise ValueError(msg) from exc
+            elif field == "level" and value.strip().isascii() and value.strip().isdigit():
+                # A numeric threshold, as configure(level=10) accepts.
+                config[field] = int(value)
+            else:
+                config[field] = value
+            break
     if not {"rate_limit_max", "rate_limit_period"} <= overrides.keys():
         for name in ("STRUCTGURU_RATE_LIMIT", "STRUCTGURU_NATIVE_RATE_LIMIT"):
-            if name not in environ:
+            value = environ.get(name)
+            if value is None or not value.strip():
                 continue
-            maximum, separator, period = environ[name].partition("/")
+            maximum, separator, period = value.partition("/")
             try:
                 if "rate_limit_max" not in overrides:
                     config["rate_limit_max"] = int(maximum)
