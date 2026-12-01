@@ -475,6 +475,34 @@ class TestRawStdlibDelivery:
         assert relay.handle(record) is False
         assert received == []
 
+    def test_failing_stream_sink_is_counted_and_reported(
+        self, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        # The standard library's handleError prints a report for every failed
+        # record and never reaches structguru's counters. A stream sink that
+        # structguru wraps reports the failure like a callable that raises.
+        _runtime.configure(target="null")
+        log = Logger()
+
+        class Closed:
+            def write(self, line: str) -> None:
+                raise OSError("stream closed")
+
+            def flush(self) -> None:
+                pass
+
+        handler_id = log.add(Closed())
+        with pytest.warns(UserWarning, match=r"callable sink raised 1 time\(s\), latest OSError"):
+            log.info("first")
+            _runtime.flush()
+        log.info("second")
+        _runtime.flush()
+        metrics = _runtime.writer_metrics()
+        assert metrics is not None
+        assert metrics["callable_errors"] == 2
+        log.remove(handler_id)
+        assert "--- Logging error ---" not in capsys.readouterr().err
+
 
 class TestLoggerAddRemove:
     def test_add_and_remove(self) -> None:
@@ -757,8 +785,12 @@ class TestLoggerAddRemove:
         handler = FailingCloseHandler()
         handler_id = log.add(handler)
         remover = threading.Thread(target=log.remove, args=(handler_id,), daemon=True)
-        remover.start()
-        remover.join(3)
+        # A failed close is contained and reported with the exception's type.
+        with pytest.warns(
+            UserWarning, match=r"callable sink raised 1 time\(s\), latest RuntimeError"
+        ):
+            remover.start()
+            remover.join(3)
         assert not remover.is_alive()
         assert handler.close_calls == 1
         assert handler.readd_errors == [

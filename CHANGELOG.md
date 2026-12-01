@@ -42,6 +42,8 @@ All notable changes to this project are documented here. The format is based on
   no longer grow its memory.
 - Wait for room instead of dropping records when stdout is a non-blocking,
   full pipe.
+- Count and report failed writes and closes of `logger.add()` stream and file
+  sinks, instead of printing a standard-library error report per record.
 ## [1.7.2] - 2026-11-18
 
 ### Changed

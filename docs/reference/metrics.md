@@ -99,6 +99,12 @@ exception is passed to `sys.unraisablehook`.
 | Message template failed to format | `structguru: failed to format log message` | once per template and error type |
 | Message object's `str()` raised | `structguru: failed to convert log message to str` | once per message type and error type |
 
+A stream or file sink added with `logger.add()` reports a failed write the
+same way as a callable sink that raised: counted in `callable_errors`, with the
+exception's type. The same holds when such a sink's `close()` fails during
+removal. A `logging.Handler` the caller supplies keeps the standard library's
+own error reporting.
+
 No structguru diagnostic waits on stderr. When stderr is a pipe nobody reads,
 every warning above is dropped instead of written, and the logging call,
 `flush()`, or `shutdown()` still returns at its bound. Records still queued in

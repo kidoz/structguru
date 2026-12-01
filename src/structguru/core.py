@@ -81,7 +81,31 @@ class _CallableHandler(logging.Handler):
         self._fn(self.format(record))
 
 
-class _SecureFileHandler(logging.FileHandler):
+class _ReportingHandler(logging.Handler):
+    """A handler whose delivery failure is raised for the dispatcher to count.
+
+    The standard library's ``handleError`` prints a ``--- Logging error ---``
+    report, with the record's text, for every failed record on the calling
+    thread. structguru delivers on its dispatch thread, which counts the
+    failure and warns at a bounded rate with only the exception's type. The
+    failure is therefore re-raised for that path to contain, as a plain
+    callable's already is. A handler the caller supplies keeps the standard
+    behaviour.
+    """
+
+    def handleError(self, record: logging.LogRecord) -> None:
+        error = sys.exc_info()[1]
+        if error is None:
+            super().handleError(record)
+            return
+        raise error
+
+
+class _StreamHandler(_ReportingHandler, logging.StreamHandler[Any]):
+    """A ``StreamHandler`` for a sink object that provides ``write``."""
+
+
+class _SecureFileHandler(_ReportingHandler, logging.FileHandler):
     """File handler that creates new Unix log files with owner-only permissions."""
 
     def _open(self) -> Any:
@@ -110,7 +134,7 @@ def _make_handler(sink: Sink) -> logging.Handler:
     if isinstance(sink, (str, Path)):
         return _SecureFileHandler(str(sink), encoding="utf-8")
     if hasattr(sink, "write"):
-        return logging.StreamHandler(sink)
+        return _StreamHandler(sink)
     if callable(sink):
         return _CallableHandler(sink)
     msg = f"Unsupported sink type: {type(sink)!r}"
@@ -534,6 +558,11 @@ def _retire_handler_generation(relay: _RootRelay, *, raw: bool, close: bool | No
         return
     try:
         owner.handler.close()
+    except Exception as exc:  # noqa: BLE001 - the sink is gone either way; report it
+        # The dispatcher contains this exception, and with it the only sign
+        # that a handler's buffered output may be lost. Count and warn as for
+        # a failed write, with the exception's type alone.
+        _runtime._callable_dispatcher.note_raw_error(exc)
     finally:
         with _root_attach_condition:
             owner.closing = False
