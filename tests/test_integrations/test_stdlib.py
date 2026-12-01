@@ -313,6 +313,34 @@ def test_bridge_forwards_extra_fields(native_memory: None, clean_root: None) -> 
     assert rec["level"] == "WARN"
 
 
+@pytest.mark.parametrize(
+    "name",
+    ["level", "logger", "severity", "timestamp", "stack", "exception", "service"],
+)
+def test_bridge_extra_named_like_a_record_field(
+    native_memory: None, clean_root: None, name: str
+) -> None:
+    # An `extra` key that collides with a record field keeps its position as a
+    # user field. The renderer's own values replace it in place, so the record
+    # carries one such key. `service`, `stack`, and `exception` are the user's
+    # when the record itself has none; that is the documented record format.
+    # (`message` cannot occur: the standard library rejects it as an extra.)
+    install_stdlib_bridge(level="DEBUG")
+    logging.getLogger("svc").warning("hello", extra={name: "FORGED"})
+    _runtime.flush_native()
+    [line] = _runtime.drain_messages()
+    record = json.loads(line)
+    assert line.count(f'"{name}":') == 1
+    assert record["message"] == "hello"
+    assert record["level"] == "WARN"
+    assert record["logger"] == "svc"
+    if name in ("service", "stack", "exception"):
+        assert record[name] == "FORGED"
+    else:
+        assert record[name] != "FORGED"
+        assert "FORGED" not in line
+
+
 @pytest.mark.parametrize("filter_kind", ["none", "sampling", "rate_limit"])
 def test_bridge_keeps_records_whose_message_carries_surrogates(
     native_memory: None, clean_root: None, filter_kind: str

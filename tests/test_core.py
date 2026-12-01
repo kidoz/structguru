@@ -1002,9 +1002,24 @@ class TestLoggerAddRemove:
         logging.getLogger().setLevel(logging.WARNING)
         configure(service="test", level="DEBUG", stream=io.StringIO())
         log = Logger()
-        handler_id = log.add(io.StringIO())
+        sink = io.StringIO()
+        handler_id = log.add(sink)
         try:
             assert log._handlers[handler_id].level == logging.NOTSET
+            # A DEBUG record reaches the sink from the native path...
+            log.debug("native path")
+            _runtime.flush()
+            # ...and from the stdlib path, although the root logger is at
+            # WARNING: the relay must not inherit that level.
+            third_party = logging.getLogger("third_party")
+            third_party.setLevel(logging.DEBUG)
+            third_party.debug("stdlib path")
+            # The native record arrives rendered; a raw stdlib record arrives
+            # as its bare message.
+            lines = sink.getvalue().splitlines()
+            assert len(lines) == 2
+            assert json.loads(lines[0])["message"] == "native path"
+            assert lines[1] == "stdlib path"
         finally:
             log.remove(handler_id)
 

@@ -5,6 +5,7 @@ import json
 import socket
 
 import pytest
+import requests
 from conftest import configure
 from pytest_httpserver import HTTPServer
 
@@ -87,7 +88,8 @@ def test_requests_logging_session_transport_failure() -> None:
         port = probe.getsockname()[1]
     session = get_logging_session()
 
-    with pytest.raises(Exception):
+    # Nothing listens: the transport itself fails, before any response exists.
+    with pytest.raises(requests.exceptions.ConnectionError):
         session.get(f"http://127.0.0.1:{port}/api")
 
     records = _records(buf)

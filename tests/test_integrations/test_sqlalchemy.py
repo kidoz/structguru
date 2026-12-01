@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import io
+import json
 from typing import Any
 from unittest.mock import MagicMock, patch
 
@@ -133,9 +134,15 @@ class TestSetupQueryLogging:
         listeners["before_cursor_execute"](mock_conn, None, "SELECT 1", None, None, False)
         listeners["after_cursor_execute"](mock_conn, None, "SELECT 1", None, None, False)
 
-        output = buf.getvalue()
-        assert '"query":"<omitted>"' in output
-        assert "SELECT 1" not in output
+        # A zero threshold makes every query slow: one warning that says so,
+        # with the statement omitted.
+        [record] = [json.loads(line) for line in buf.getvalue().splitlines()]
+        assert record["message"] == "Slow query"
+        assert record["level"] == "WARN"
+        assert record["slow"] is True
+        assert record["query"] == "<omitted>"
+        assert isinstance(record["duration_ms"], (int, float))
+        assert "SELECT 1" not in buf.getvalue()
 
 
 def test_documented_log_all_recipe_logs_fast_queries_at_debug() -> None:

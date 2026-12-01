@@ -28,8 +28,13 @@ class TestBuildLoggingConfig:
         assert config["root"]["level"] == "DEBUG"
 
     def test_console_mode(self) -> None:
-        config = build_logging_config(json_logs=False)
-        assert config["version"] == 1
+        # Console output uses a plain format string, not the JSON formatter,
+        # and a service name cannot act as a format directive in it.
+        config = build_logging_config(json_logs=False, service="svc%20x")
+        assert config["handlers"]["console"]["formatter"] == "console"
+        line_format = config["formatters"]["console"]["format"]
+        assert line_format.endswith("%(name)s: %(message)s")
+        assert "svc%%20x" in line_format
 
     def test_root_level(self) -> None:
         config = build_logging_config(level="WARNING")
@@ -251,8 +256,9 @@ class TestStructguruMiddleware:
         mw = StructguruMiddleware(lambda r: mock_response)
         mw(mock_request)
 
-        output = buf.getvalue()
-        assert "42" in output
+        # One summary record, carrying the user's primary key as a string.
+        [record] = [json.loads(line) for line in buf.getvalue().splitlines()]
+        assert record["user_id"] == "42"
 
 
 class TestErrorLoggingThroughBridge:
