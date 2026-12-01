@@ -16,11 +16,6 @@ from structguru.integrations.stdlib import (
     uninstall_stdlib_bridge,
 )
 
-pytestmark = pytest.mark.skipif(
-    not _runtime.is_available(),
-    reason="native extension not built",
-)
-
 
 def _capture_exc_info() -> Any:
     try:

@@ -25,11 +25,6 @@ from _structlog_reference import structlog_reference_line
 import structguru
 from structguru import _runtime
 
-pytestmark = pytest.mark.skipif(
-    not _runtime.is_available(),
-    reason="native extension not built",
-)
-
 
 def _standard_json(bound: dict[str, Any], method: str, msg: str, **kwargs: Any) -> dict[str, Any]:
     line = structlog_reference_line(method, msg, logger_name=__name__, bound=bound, kwargs=kwargs)

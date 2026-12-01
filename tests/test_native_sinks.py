@@ -24,12 +24,6 @@ import pytest
 import structguru
 from structguru import _runtime
 
-pytestmark = pytest.mark.skipif(
-    not _runtime.is_available(),
-    reason="native extension not built",
-)
-
-
 # -- rotating-file sink -----------------------------------------------------
 
 

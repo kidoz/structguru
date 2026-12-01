@@ -18,11 +18,6 @@ import structguru._rust as rust
 
 from structguru import _runtime, logger
 
-pytestmark = pytest.mark.skipif(
-    not _runtime.is_available(),
-    reason="native extension not built",
-)
-
 
 def _assert_delivered(metrics: dict[str, Any] | None) -> dict[str, Any]:
     assert metrics is not None

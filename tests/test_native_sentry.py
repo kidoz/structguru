@@ -17,11 +17,6 @@ import structguru
 from structguru import _runtime
 from structguru.redaction import REDACTED_MARKER_KEY
 
-pytestmark = pytest.mark.skipif(
-    not _runtime.is_available(),
-    reason="native extension not built",
-)
-
 
 def _drain_all() -> list[str]:
     _runtime.flush_native()

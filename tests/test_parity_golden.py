@@ -36,11 +36,6 @@ from _structlog_reference import structlog_reference_line
 import structguru
 from structguru import _runtime
 
-pytestmark = pytest.mark.skipif(
-    not _runtime.is_available(),
-    reason="native extension not built",
-)
-
 _TS_RE = re.compile(r'"timestamp":"[^"]*"')
 
 

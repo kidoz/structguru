@@ -10,11 +10,6 @@ import pytest
 
 from structguru import _runtime, logger
 
-pytestmark = pytest.mark.skipif(
-    not _runtime.is_available(),
-    reason="native extension not built",
-)
-
 
 def _raise_at_depth(depth: int, order_id: int = 987) -> None:
     if depth == 0:

@@ -13,11 +13,6 @@ import pytest
 
 from structguru import _runtime, logger
 
-pytestmark = pytest.mark.skipif(
-    not _runtime.is_available(),
-    reason="native extension not built",
-)
-
 
 class _Status(enum.Enum):
     PAID = "paid"

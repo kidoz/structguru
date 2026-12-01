@@ -14,11 +14,6 @@ from conftest import configure
 import structguru
 from structguru import _runtime
 
-pytestmark = pytest.mark.skipif(
-    not _runtime.is_available(),
-    reason="native extension not built",
-)
-
 
 def test_native_auto_enabled_at_import() -> None:
     """Native mode is on by default (no configure call needed)."""

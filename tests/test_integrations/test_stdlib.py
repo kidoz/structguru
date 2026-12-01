@@ -22,11 +22,6 @@ from structguru.integrations.stdlib import (
     uninstall_stdlib_bridge,
 )
 
-pytestmark = pytest.mark.skipif(
-    not _runtime.is_available(),
-    reason="native extension not built",
-)
-
 
 @pytest.fixture
 def native_memory() -> Iterator[None]:

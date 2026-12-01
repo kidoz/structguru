@@ -4,14 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
-import pytest
-
 from structguru import DEFAULT_SENSITIVE_KEYS, MetricProcessor, _runtime, logger
-
-pytestmark = pytest.mark.skipif(
-    not _runtime.is_available(),
-    reason="native extension not built",
-)
 
 _ORDER_FIELDS: dict[str, Any] = {
     "order_id": 987,

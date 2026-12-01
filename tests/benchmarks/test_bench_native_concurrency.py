@@ -9,11 +9,6 @@ import pytest
 
 from structguru import Logger, _runtime, logger
 
-pytestmark = pytest.mark.skipif(
-    not _runtime.is_available(),
-    reason="native extension not built",
-)
-
 _RECORDS_PER_WORKER = 250
 
 

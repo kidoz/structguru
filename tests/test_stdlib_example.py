@@ -11,15 +11,6 @@ import subprocess
 import sys
 from pathlib import Path
 
-import pytest
-
-from structguru import _runtime
-
-pytestmark = pytest.mark.skipif(
-    not _runtime.is_available(),
-    reason="native extension not built",
-)
-
 _EXAMPLE = (
     Path(__file__).resolve().parent.parent / "examples" / "stdlib_existing_loggers" / "main.py"
 )

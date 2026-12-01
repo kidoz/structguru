@@ -13,11 +13,6 @@ import structguru._rust as rust
 from structguru import _runtime, logger
 from structguru.core import _safe_format
 
-pytestmark = pytest.mark.skipif(
-    not _runtime.is_available(),
-    reason="native extension not built",
-)
-
 
 def _gil_enabled() -> bool:
     probe = getattr(sys, "_is_gil_enabled", None)

@@ -151,13 +151,7 @@ def test_bench_structlog_raw_bind(benchmark: Any, benchmark_stream: io.StringIO)
 
 # -- native end-to-end (the numbers the full-Rust cutover is judged against) --
 
-_needs_native = pytest.mark.skipif(
-    not _runtime.is_available(),
-    reason="native extension not built",
-)
 
-
-@_needs_native
 def test_bench_structguru_native_simple(benchmark: Any) -> None:
     """Benchmark structguru simple info log on the native path (stdout sink)."""
     _runtime.configure(service="app", target="stdout")
@@ -171,7 +165,6 @@ def test_bench_structguru_native_simple(benchmark: Any) -> None:
         _runtime.shutdown()
 
 
-@_needs_native
 def test_bench_structguru_native_formatting(benchmark: Any) -> None:
     """Benchmark structguru brace formatting on the native path."""
     _runtime.configure(service="app", target="stdout")
@@ -185,7 +178,6 @@ def test_bench_structguru_native_formatting(benchmark: Any) -> None:
         _runtime.shutdown()
 
 
-@_needs_native
 def test_bench_structguru_native_bind(benchmark: Any) -> None:
     """Benchmark structguru context binding on the native path."""
     _runtime.configure(service="app", target="stdout")

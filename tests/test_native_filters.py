@@ -17,11 +17,6 @@ import structguru
 from structguru import _runtime
 from structguru.core import Logger
 
-pytestmark = pytest.mark.skipif(
-    not _runtime.is_available(),
-    reason="native extension not built",
-)
-
 
 def _drain_last() -> dict[str, Any]:
     """Flush the writer and return the last rendered record as a dict."""

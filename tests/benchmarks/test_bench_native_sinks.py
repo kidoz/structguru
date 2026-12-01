@@ -10,11 +10,6 @@ import structguru._rust as rust
 
 from structguru import _runtime, logger
 
-pytestmark = pytest.mark.skipif(
-    not _runtime.is_available(),
-    reason="native extension not built",
-)
-
 _BATCH = 256
 _LINE = '{"level":"INFO","service":"bench","message":"order accepted","order_id":987}\n'
 # Mirror the configure() defaults so the rotating case measures what users get.

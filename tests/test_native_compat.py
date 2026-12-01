@@ -11,11 +11,6 @@ import structguru
 from structguru import _runtime
 from structguru._contextvars import bind_contextvars, clear_contextvars
 
-pytestmark = pytest.mark.skipif(
-    not _runtime.is_available(),
-    reason="native extension not built",
-)
-
 
 def _last(record_lines: list[str]) -> dict[str, Any]:
     return json.loads(record_lines[-1])
