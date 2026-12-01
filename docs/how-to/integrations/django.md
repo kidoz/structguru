@@ -96,6 +96,15 @@ fields:
 Values that structguru cannot render, such as the request object Django attaches
 to `django.request` records, appear as `<unsupported: WSGIRequest>`.
 
+**This recipe is not the managed bridge.** `install_stdlib_bridge()` suspends
+the direct delivery of raw standard-library records to `logger.add()` sinks,
+because the bridge renders those records for the same sinks. A
+`StructguruHandler` in `dictConfig` does not. When an `add()` sink is
+registered, each third-party record that reaches both the root logger and this
+handler arrives at that sink twice: once raw and unredacted, once rendered.
+Keep `add()` sinks and this recipe apart, or
+[install the bridge](../capture-stdlib-logging.md) instead.
+
 ## Stream responses
 
 For `StreamingHttpResponse` (with a synchronous or asynchronous iterator) and

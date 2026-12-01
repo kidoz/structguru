@@ -101,7 +101,8 @@ string being matched is replaced by `[REDACTED]`.
   redaction applied.
 - Anything a `logger.add()` sink receives from the standard library root
   logger directly (raw stdlib records) while the stdlib bridge is not
-  installed.
+  installed. A `StructguruHandler` attached through `dictConfig` is not the
+  managed bridge: it does not suspend that raw delivery.
 
 The Sentry hook receives field values and the message reconstructed from the
 redacted JSON line. Exception capture uses only sanitized data by default;

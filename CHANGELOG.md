@@ -28,6 +28,9 @@ All notable changes to this project are documented here. The format is based on
   binding it, whatever a producer sent.
 - Apply the Sentry redaction-marker guard to breadcrumbs, tags, and captured
   messages, not only to extras.
+- Add `SECURITY.md`, and document in the Django guide that a `StructguruHandler`
+  in `dictConfig` does not suspend raw delivery to `logger.add()` sinks.
+
 ## [1.7.2] - 2026-11-18
 
 ### Changed
