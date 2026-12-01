@@ -1127,3 +1127,30 @@ All notable changes to this project are documented here. The format is based on
 ## [0.2.0]
 
 - Initial packaged release (pure-Python structlog wrapper).
+
+<!--
+  Link targets. Each version compares against the previous tagged release.
+  0.3.0 and 1.0.1 have no git tag, and 0.1.0 and 0.1.1 have no entry.
+-->
+
+[Unreleased]: https://github.com/kidoz/structguru/compare/v1.7.2...HEAD
+[1.7.2]: https://github.com/kidoz/structguru/compare/v1.7.1...v1.7.2
+[1.7.1]: https://github.com/kidoz/structguru/compare/v1.7.0...v1.7.1
+[1.7.0]: https://github.com/kidoz/structguru/compare/v1.6.0...v1.7.0
+[1.6.0]: https://github.com/kidoz/structguru/compare/v1.5.0...v1.6.0
+[1.5.0]: https://github.com/kidoz/structguru/compare/v1.4.0...v1.5.0
+[1.4.0]: https://github.com/kidoz/structguru/compare/v1.3.1...v1.4.0
+[1.3.1]: https://github.com/kidoz/structguru/compare/v1.3.0...v1.3.1
+[1.3.0]: https://github.com/kidoz/structguru/compare/v1.2.3...v1.3.0
+[1.2.3]: https://github.com/kidoz/structguru/compare/v1.2.2...v1.2.3
+[1.2.2]: https://github.com/kidoz/structguru/compare/v1.2.1...v1.2.2
+[1.2.1]: https://github.com/kidoz/structguru/compare/v1.2.0...v1.2.1
+[1.2.0]: https://github.com/kidoz/structguru/compare/v1.1.0...v1.2.0
+[1.1.0]: https://github.com/kidoz/structguru/compare/v1.0.6...v1.1.0
+[1.0.6]: https://github.com/kidoz/structguru/compare/v1.0.5...v1.0.6
+[1.0.5]: https://github.com/kidoz/structguru/compare/v1.0.4...v1.0.5
+[1.0.4]: https://github.com/kidoz/structguru/compare/v1.0.3...v1.0.4
+[1.0.3]: https://github.com/kidoz/structguru/compare/v1.0.2...v1.0.3
+[1.0.2]: https://github.com/kidoz/structguru/compare/v1.0.0...v1.0.2
+[1.0.0]: https://github.com/kidoz/structguru/compare/v0.2.0...v1.0.0
+[0.2.0]: https://github.com/kidoz/structguru/compare/v0.1.1...v0.2.0
