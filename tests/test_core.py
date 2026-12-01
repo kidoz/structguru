@@ -7,7 +7,9 @@ import json
 import logging
 import os
 import stat
+import subprocess
 import sys
+import textwrap
 import threading
 import time
 import warnings
@@ -545,6 +547,56 @@ class TestRawStdlibDelivery:
         assert metrics["callable_errors"] == 2
         log.remove(handler_id)
         assert "--- Logging error ---" not in capsys.readouterr().err
+
+    @pytest.mark.skipif(not hasattr(os, "fork"), reason="requires POSIX fork")
+    def test_fork_inside_a_raw_delivery_does_not_strand_remove_in_the_child(self) -> None:
+        # The forking thread's delivery ends in the child after the fork reset
+        # zeroed the relay's counter. Its decrement must not drive the counter
+        # below zero, or a later remove() waits on it forever.
+        result = subprocess.run(
+            [
+                sys.executable,
+                "-c",
+                textwrap.dedent(
+                    """
+                    import logging
+                    import os
+                    import threading
+
+                    import structguru
+                    from structguru.core import Logger
+
+                    structguru.configure(target="null")
+                    log = Logger()
+                    state = {"child": False}
+                    done = threading.Event()
+
+                    def sink(line):
+                        if os.fork() == 0:
+                            state["child"] = True
+
+                            def remove():
+                                log.remove(handler_id)
+                                done.set()
+
+                            threading.Timer(0.2, remove).start()
+
+                    handler_id = log.add(sink)
+                    logging.getLogger("third_party").warning("raw")
+                    if state["child"]:
+                        done.wait(5)
+                        os.write(1, b"removed\\n" if done.is_set() else b"stuck\\n")
+                        os._exit(0)
+                    """
+                ),
+            ],
+            capture_output=True,
+            text=True,
+            timeout=30,
+            env={**os.environ, "STRUCTGURU_AUTOCONFIGURE": "0"},
+        )
+        assert result.returncode == 0, result.stderr
+        assert "removed" in result.stdout
 
 
 class TestLoggerAddRemove:

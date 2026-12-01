@@ -443,7 +443,9 @@ class _RootRelay(logging.Handler):
                     return False
         finally:
             with self._condition:
-                self._active -= 1
+                # Clamped: a fork inside this delivery resets the count in the
+                # child, where this delivery then ends as well.
+                self._active = max(self._active - 1, 0)
                 retired = self._detached and self._active == 0
                 if self._active == 0:
                     self._condition.notify_all()
@@ -1146,6 +1148,9 @@ class Logger:
         (including loggers derived from it with ``bind()`` or ``opt()``) are
         removed.
         """
+        # Before any process-wide lock: in a forked child such a lock may be
+        # held forever by a thread that no longer exists.
+        _ensure_handler_process()
         if handler_id is None:
             with self._lock:
                 handler_ids = list(self._handlers)
