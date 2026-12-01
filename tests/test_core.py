@@ -9,6 +9,7 @@ import os
 import stat
 import sys
 import threading
+import time
 import warnings
 from dataclasses import dataclass
 from pathlib import Path
@@ -474,6 +475,48 @@ class TestRawStdlibDelivery:
         record = logging.LogRecord("third_party", logging.WARNING, "", 0, "late", (), None)
         assert relay.handle(record) is False
         assert received == []
+
+    def test_remove_returns_after_the_stall_bound_when_a_raw_delivery_is_stuck(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # A sink that never returns during a raw stdlib delivery must not hold
+        # logger.remove() without end. That delivery retires the sink itself.
+        monkeypatch.setattr(_runtime, "_CALLABLE_STALL_TIMEOUT", 0.2)
+        _runtime.configure(target="null")
+        log = Logger()
+        entered, release = threading.Event(), threading.Event()
+        closed: list[int] = []
+
+        class Blocking(logging.Handler):
+            def emit(self, record: logging.LogRecord) -> None:
+                entered.set()
+                release.wait(5)
+
+            def close(self) -> None:
+                closed.append(1)
+                super().close()
+
+        handler_id = log.add(Blocking())
+        emitter = threading.Thread(
+            target=logging.getLogger("third_party").warning, args=("blocked",), daemon=True
+        )
+        emitter.start()
+        assert entered.wait(3)
+        remover = threading.Thread(target=log.remove, args=(handler_id,), daemon=True)
+        remover.start()
+        remover.join(2)
+        try:
+            assert not remover.is_alive()
+            # Not closed under the delivery that is still running.
+            assert closed == []
+        finally:
+            release.set()
+            emitter.join(3)
+            remover.join(3)
+        deadline = time.monotonic() + 3
+        while not closed and time.monotonic() < deadline:
+            time.sleep(0.01)
+        assert closed == [1]
 
     def test_failing_stream_sink_is_counted_and_reported(
         self, capsys: pytest.CaptureFixture[str]

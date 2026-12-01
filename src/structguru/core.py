@@ -455,13 +455,19 @@ class _RootRelay(logging.Handler):
                     pass
 
     def detach(self) -> bool:
-        """Reject records and report whether raw delivery has already retired."""
+        """Reject records and report whether raw delivery has already retired.
+
+        The wait for a delivery in progress is bounded by the stall timeout, so
+        a sink that never returns cannot hold ``logger.remove()``. ``False``
+        means that delivery retires the relay itself when it ends.
+        """
         with self._condition:
             self._detached = True
             if in_callback() and self._active > 0:
                 return False
-            self._condition.wait_for(lambda: self._active == 0)
-        return True
+            return self._condition.wait_for(
+                lambda: self._active == 0, timeout=_runtime._CALLABLE_STALL_TIMEOUT
+            )
 
     def _reset_after_fork(self) -> None:
         self._condition = threading.Condition()

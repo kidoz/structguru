@@ -98,6 +98,10 @@ until the next `configure()` or `update()` that changes an option other than
 native writer that stalls the same way is abandoned too: records still queued
 are discarded.
 
+The wait that `logger.remove()` keeps for a raw standard-library delivery in
+progress is bounded the same way: after 10 seconds it returns, and that
+delivery closes the sink itself when it ends.
+
 ## Keep a stalled stderr from holding the process
 
 structguru's own diagnostics never wait on stderr. When stderr is a pipe

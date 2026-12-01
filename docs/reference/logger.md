@@ -95,7 +95,7 @@ Other values raise `TypeError`.
 |---|---|
 | `level` | A level name or an integer between `0` and `2**63 - 1`; `None` delivers all levels. Anything else raises `ValueError`, before any file is opened. Applies to every sink type. |
 | Handler IDs | Process-wide: any logger can remove a sink another logger added. |
-| `remove(handler_id)` | An ID that names no active sink raises `ValueError`; a non-integer raises `TypeError`. Outside sink callbacks, waits until deliveries already selected for the sink have finished; inside a callback, those deliveries finish as the dispatch thread drains. |
+| `remove(handler_id)` | An ID that names no active sink raises `ValueError`; a non-integer raises `TypeError`. Outside sink callbacks, waits until deliveries already selected for the sink have finished; inside a callback, those deliveries finish as the dispatch thread drains. The wait for a raw standard-library delivery that makes no progress ends after 10 seconds, and that delivery closes the sink itself when it ends. |
 | `remove()` | Removes the sinks added through this logger and the loggers derived from it with `bind()` or `opt()`. |
 | structguru records | Delivered through the callable-sink dispatch queue (`callable_queue_maxsize`, `overflow`), one record at a time in log order, on a dispatch thread. Drained by `flush()`, reconfiguration, `shutdown()`, fork handling, and interpreter exit. |
 | Standard-library records | Each sink is also attached to the stdlib root logger and receives third-party records that reach it, unrendered. While the [stdlib bridge](integrations/stdlib.md) is installed, this direct delivery is suspended and the sinks receive those records rendered and redacted instead. |

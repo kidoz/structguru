@@ -111,7 +111,10 @@ settings above, and levels are filtered by `level` and `set_level()`.
   callable sink that makes no progress for 10 seconds is abandoned with a
   `UserWarning`. When `flush()` or `logger.remove()` abandons the active
   dispatch queue, callable-sink delivery stops until the next `configure()`,
-  or `update()` that changes an option other than `level`.
+  or `update()` that changes an option other than `level`. The wait that
+  `logger.remove()` keeps for a raw standard-library delivery in progress is
+  bounded the same way: after 10 seconds it returns, and that delivery closes
+  the sink itself when it ends.
 - During `flush()`, `shutdown()`, and reconfiguration, a native writer that
   makes no progress for 10 seconds is abandoned the same way. Records still
   queued are discarded. The write already in progress may finish, and the
