@@ -7,7 +7,12 @@
 # account for.
 
 [advisories]
-# Fail on any RUSTSEC advisory affecting the locked graph.
+# RUSTSEC advisories are checked against the locked graph. With cargo-deny's
+# defaults a vulnerability advisory fails the check, and so does a yanked
+# crate. An unmaintained advisory fails it only for a crate in this workspace,
+# which never carries one: an unmaintained transitive dependency is reported
+# without failing, so act on it when it appears in the log. (The keys that set
+# these levels are deprecated in cargo-deny 0.19, hence none here.)
 yanked = "deny"
 
 [licenses]
