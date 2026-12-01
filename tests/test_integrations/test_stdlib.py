@@ -1248,3 +1248,15 @@ def test_bridge_failure_diagnostic_omits_record_and_exception_text(
     error = capfd.readouterr().err
     assert "ValueError" in error and "stdlib emit failed" in error
     assert "SYNTHETIC_CANARY" not in error and "Traceback" not in error
+
+
+@pytest.mark.parametrize("name", [b"third_party", 7, None])
+def test_bridge_never_raises_for_a_non_string_logger_name(
+    name: object, capfd: pytest.CaptureFixture[str]
+) -> None:
+    # A record factory may name a record anything. The handler contains what
+    # it cannot deliver, as for any other record, instead of raising into the
+    # application's logging call.
+    _runtime.configure(target="memory")
+    StructguruHandler().handle(logging.makeLogRecord({"name": name, "msg": "m", "levelno": 20}))
+    assert "Traceback" not in capfd.readouterr().err

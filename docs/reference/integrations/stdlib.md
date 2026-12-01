@@ -82,8 +82,19 @@ released, it does nothing.
 
 Records from loggers named `structguru` or `structguru.*` are ignored. The
 handler applies its own filters (including record-replacing filters on
-Python 3.12+) and does not hold the handler lock while delivering. Errors are
-reported through `Handler.handleError()`.
+Python 3.12+) and does not hold the handler lock while delivering. It never
+raises into the application's logging call: a record it cannot deliver, such
+as one whose `getMessage()` raises, is dropped and one line is written to file
+descriptor 2 while `logging.raiseExceptions` is true:
+
+```text
+structguru: stdlib emit failed (ValueError)
+```
+
+The line names the exception's type only. It carries no record text, argument,
+or traceback, because diagnostics bypass redaction, and it goes to the
+descriptor directly so a replaced `sys.stderr` and `Handler.handleError()`
+subclasses are not involved.
 
 A `StructguruHandler` attached by other means (to a logger with
 `propagate=False`, or in a `dictConfig`) converts records the same way but is

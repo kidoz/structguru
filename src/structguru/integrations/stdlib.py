@@ -145,8 +145,11 @@ class StructguruHandler(logging.Handler):
         looping and stops native output being wrapped a second time.
         """
         # Never intercept structguru's own records: it keeps the bridge from
-        # looping and stops native output being wrapped a second time.
-        if record.name == "structguru" or record.name.startswith("structguru."):
+        # looping and stops native output being wrapped a second time. A
+        # record factory may name a record anything, including a non-string,
+        # which takes the failure path below rather than raising from here.
+        name = getattr(record, "name", None)
+        if isinstance(name, str) and (name == "structguru" or name.startswith("structguru.")):
             return
         try:
             result = (

@@ -52,6 +52,8 @@ All notable changes to this project are documented here. The format is based on
   recursion limit.
 - Keep `logger.remove()` from hanging in a forked child after a fork inside a
   raw delivery, and take its fork guard before the process-wide locks.
+- Contain a non-string logger name in the stdlib bridge instead of raising
+  into the application's logging call.
 ## [1.7.2] - 2026-11-18
 
 ### Changed
