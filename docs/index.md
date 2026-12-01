@@ -36,7 +36,7 @@ field of its own, and `request_id` comes from `bind()`.
 
 ## How these docs are organized
 
-The documentation follows [Diátaxis](https://diataxis.fr/) and has four parts:
+The documentation follows Diátaxis and has four parts:
 
 - [Tutorials](tutorials/index.md) are lessons that take you from an empty
   directory to working, structured logs, one step at a time.

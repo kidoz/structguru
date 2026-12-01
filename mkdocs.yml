@@ -31,7 +31,7 @@ plugins:
             docstring_style: numpy
             show_source: true
 
-# The documentation follows Diátaxis (https://diataxis.fr/): tutorials teach,
+# The documentation follows Diátaxis: tutorials teach,
 # how-to guides solve a task, reference describes, explanation discusses.
 nav:
   - Home: index.md

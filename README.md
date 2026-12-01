@@ -670,7 +670,7 @@ bridge = install_stdlib_bridge_from_env()
 
 ## Documentation & Examples
 
-The [documentation](docs/index.md) follows [Diátaxis](https://diataxis.fr/):
+The [documentation](docs/index.md) follows Diátaxis:
 
 - **[Tutorials](docs/tutorials/index.md)** — Learn structguru step by step, from the first log line to a logged web service.
 - **[How-to guides](docs/how-to/index.md)** — Configure, route, redact, and integrate with frameworks (FastAPI, Granian, Flask, Django, Celery, gRPC, SQLAlchemy, HTTPX, Requests).

@@ -1,7 +1,7 @@
 # Compatibility with loguru and structlog
 
 structguru takes its API from [loguru](https://github.com/Delgan/loguru) and
-its output from the [structlog](https://www.structlog.org/) pipeline it grew
+its output from the structlog pipeline it grew
 out of. This page explains what each inheritance means in practice and where
 structguru deliberately departs from both. It is background for readers who
 know one of those libraries, not a migration checklist; the
