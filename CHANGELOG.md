@@ -26,6 +26,8 @@ All notable changes to this project are documented here. The format is based on
 
 - Hold an incoming Celery context header to the exporter's bounds before
   binding it, whatever a producer sent.
+- Apply the Sentry redaction-marker guard to breadcrumbs, tags, and captured
+  messages, not only to extras.
 ## [1.7.2] - 2026-11-18
 
 ### Changed

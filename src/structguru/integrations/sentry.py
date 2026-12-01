@@ -53,10 +53,11 @@ _SENTRY_LEVEL_ALIASES = {
 class SentryProcessor:
     """Forward events to Sentry as breadcrumbs and sanitized exception events.
 
-    When *require_redaction* is ``True`` (the default), this processor refuses
-    to upload the event dict as Sentry extras unless the redaction marker is
-    present — turning the ordering convention into a runtime guard. The native
-    hook always supplies an already-redacted event and marker.
+    When *require_redaction* is ``True`` (the default), this processor sends
+    nothing to Sentry unless the redaction marker is present on the event dict:
+    no extras, breadcrumb, tag, or captured message. That turns the ordering
+    convention into a runtime guard. The native hook always supplies an
+    already-redacted event and marker.
 
     Parameters
     ----------
@@ -78,9 +79,9 @@ class SentryProcessor:
         Defaults to ``False``: capture only the sanitized exception rendered
         by structguru, without asking the SDK to inspect traceback frames.
     require_redaction:
-        If ``True`` (default), ``scope.set_extra("structlog_event", ...)`` is
-        only called when ``REDACTED_MARKER_KEY``
-        is present on the event dict.
+        If ``True`` (default), the event reaches Sentry (as the
+        ``structlog_event`` extra, a breadcrumb, a tag, or a captured message)
+        only when ``REDACTED_MARKER_KEY`` is present on the event dict.
 
     Notes
     -----
@@ -130,6 +131,11 @@ class SentryProcessor:
         payload = {
             k: v for k, v in event_dict.items() if k not in ("exc_info", REDACTED_MARKER_KEY)
         }
+        # The marker turns "redact before exporting" from a convention into a
+        # check. Without it, nothing in the event reaches Sentry: not a
+        # breadcrumb, a tag, a captured message, or the extras.
+        if self._require_redaction and not event_dict.get(REDACTED_MARKER_KEY):
+            return event_dict
 
         if level >= self._breadcrumb_level:
             _sentry_sdk.add_breadcrumb(
@@ -149,8 +155,7 @@ class SentryProcessor:
                 if key in payload:
                     scope.set_tag(key, str(payload[key]))
 
-            if not self._require_redaction or event_dict.get(REDACTED_MARKER_KEY):
-                scope.set_extra("structlog_event", payload)
+            scope.set_extra("structlog_event", payload)
 
             exc_info = event_dict.get("exc_info")
             if exc_info:
@@ -158,7 +163,7 @@ class SentryProcessor:
                     exc = _resolve_exception(exc_info)
                     if exc is not None:
                         _sentry_sdk.capture_exception(exc)
-                elif not self._require_redaction or event_dict.get(REDACTED_MARKER_KEY):
+                else:
                     sanitized = payload.get("exception", "Exception details unavailable")
                     value = sanitized if isinstance(sanitized, str) else json.dumps(sanitized)
                     _sentry_sdk.capture_event(

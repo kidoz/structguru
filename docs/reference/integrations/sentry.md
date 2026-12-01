@@ -70,6 +70,10 @@ band.
 For each call, `payload` is `event_dict` without `exc_info` and the redaction
 marker.
 
+0. With `require_redaction=True` (the default), an event that lacks the
+   redaction marker is returned unchanged and nothing below happens: no
+   breadcrumb, tag, captured message, event, or extra leaves with it. The
+   native hook adds the marker to every event it passes.
 1. When the level is at least `breadcrumb_level`:
    `sentry_sdk.add_breadcrumb(message=event, category="structguru", level=<Sentry level>, data=<payload without "event">)`.
 2. When the level is below `event_level`, processing ends.
@@ -77,12 +81,10 @@ marker.
    `sentry_sdk.push_scope()` on 1.x):
     - each key of `tag_keys` present in `payload` is set as a tag with the
       value `str(payload[key])`;
-    - the extra `structlog_event` is set to `payload` when the redaction
-      marker is present or `require_redaction=False`;
+    - the extra `structlog_event` is set to `payload`;
     - with `exc_info`, `sentry_sdk.capture_event()` receives a `LoggedException`
       whose value is the sanitized exception text (or JSON for structured
-      exceptions); no SDK traceback frames are supplied. The redaction marker
-      is required unless `require_redaction=False`;
+      exceptions); no SDK traceback frames are supplied;
     - with `capture_raw_exceptions=True`, the original exception is passed to
       `sentry_sdk.capture_exception()` instead;
     - without `exc_info` and with `capture_messages=True`, the message is

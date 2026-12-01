@@ -114,7 +114,10 @@ class TestSentryProcessor:
         mock_sentry = _mock_sentry()
         with patch.object(sentry_mod, "_sentry_sdk", mock_sentry):
             proc = SentryProcessor(breadcrumb_level=logging.INFO, event_level=logging.CRITICAL)
-            proc(None, "info", {"event": "breadcrumb test", "key": "val"})
+            # The native hook marks every event it hands over as redacted.
+            proc(
+                None, "info", {"event": "breadcrumb test", "key": "val", REDACTED_MARKER_KEY: True}
+            )
 
         mock_sentry.add_breadcrumb.assert_called_once()
         call = mock_sentry.add_breadcrumb.call_args
@@ -206,17 +209,25 @@ class TestSentryProcessor:
         mock_sentry.add_breadcrumb.assert_not_called()
         mock_sentry.capture_message.assert_not_called()
 
-    def test_skips_extras_when_redaction_required_and_missing(self) -> None:
+    def test_sends_nothing_when_redaction_is_required_and_missing(self) -> None:
         mock_sentry = _mock_sentry()
         with patch.object(sentry_mod, "_sentry_sdk", mock_sentry):
             proc = SentryProcessor(
                 event_level=logging.ERROR,
                 capture_messages=True,
+                tag_keys=frozenset({"tenant"}),
                 require_redaction=True,
             )
-            proc(None, "error", {"event": "fail", "password": "hunter2"})
+            proc(None, "error", {"event": "fail", "password": "hunter2", "tenant": "acme"})
 
+        # Nothing of an event that cannot be verified as redacted reaches
+        # Sentry, by any route.
         mock_sentry._scope.set_extra.assert_not_called()
+        mock_sentry._scope.set_tag.assert_not_called()
+        mock_sentry.add_breadcrumb.assert_not_called()
+        mock_sentry.capture_message.assert_not_called()
+        mock_sentry.capture_event.assert_not_called()
+        mock_sentry.new_scope.assert_not_called()
 
     def test_includes_extras_when_marker_present(self) -> None:
         mock_sentry = _mock_sentry()
