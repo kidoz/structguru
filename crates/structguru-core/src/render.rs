@@ -129,18 +129,35 @@ pub const REDACTED_MARKER_KEY: &str = "_structguru_redacted";
 
 /// Default sensitive keys. This constant is the single source of truth:
 /// `structguru.redaction.DEFAULT_SENSITIVE_KEYS` is built from it at import.
+///
+/// Whole names only (`is_sensitive`): compounds such as `password_hash` or
+/// `x-usertoken` do not match, so each common spelling is listed by itself.
 pub const DEFAULT_SENSITIVE_KEYS: &[&str] = &[
     "password",
     "passwd",
+    "passphrase",
+    "pwd",
     "secret",
+    "secret_key",
+    "client_secret",
+    "secret_access_key",
     "token",
     "api_key",
     "apikey",
+    "api-key",
+    "x-api-key",
     "access_token",
     "refresh_token",
+    "auth_token",
+    "id_token",
+    "jwt",
     "authorization",
     "cookie",
+    "set-cookie",
     "session_id",
+    "session_key",
+    "credential",
+    "credentials",
     "credit_card",
     "ssn",
     "private_key",

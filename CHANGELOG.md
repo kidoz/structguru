@@ -11,6 +11,11 @@ All notable changes to this project are documented here. The format is based on
 - Add `callable_sinks` to `writer_metrics()`: the number of sinks registered
   with the dispatcher, from `callable_sinks` and `logger.add()`.
 
+### Changed
+
+- Extend the default sensitive keys from 14 to 28 names, adding common
+  spellings such as `client_secret`, `secret_key`, `auth_token`, `id_token`,
+  `session_key`, `passphrase`, and `x-api-key`. Matching stays whole-name.
 ## [1.7.2] - 2026-11-18
 
 ### Changed

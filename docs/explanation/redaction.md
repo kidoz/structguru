@@ -40,9 +40,12 @@ every field whose key is sensitive, at any depth in nested mappings and lists,
 and keeps the key, so the record still shows that the field was present. Keys
 match case-insensitively, including Unicode case variants. It is cheap, a
 string comparison per key, and it cannot misfire on text that merely looks
-secret. Naming `message`, `logger`, `service`, or `stack` as a sensitive key
-redacts that whole text. Passing `sensitive_keys` replaces the fourteen
-built-in keys rather than adding to them; `DEFAULT_SENSITIVE_KEYS` is exported
+secret. A key matches only as a whole name: `client_secret` is redacted
+because it is listed, while `password_hash` and `x-usertoken` are not, so add
+the compound names your application logs. Naming `message`, `logger`,
+`service`, or `stack` as a sensitive key
+redacts that whole text. Passing `sensitive_keys` replaces the built-in keys
+rather than adding to them; `DEFAULT_SENSITIVE_KEYS` is exported
 so a configuration can extend the defaults explicitly.
 
 Mapping keys supplied as UTF-8 `bytes` of at most 128 bytes are decoded and

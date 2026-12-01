@@ -13,11 +13,13 @@ passed to the Sentry hook. It applies to JSON and console output alike.
 ## Default sensitive keys
 
 `structguru.DEFAULT_SENSITIVE_KEYS` (also `structguru.redaction.DEFAULT_SENSITIVE_KEYS`)
-is a `frozenset` of 14 names:
+is a `frozenset` of 28 names:
 
-`access_token`, `api_key`, `apikey`, `authorization`, `cookie`,
-`credit_card`, `passwd`, `password`, `private_key`, `refresh_token`,
-`secret`, `session_id`, `ssn`, `token`
+`access_token`, `api-key`, `api_key`, `apikey`, `auth_token`, `authorization`,
+`client_secret`, `cookie`, `credential`, `credentials`, `credit_card`, `id_token`,
+`jwt`, `passwd`, `password`, `passphrase`, `private_key`, `pwd`, `refresh_token`,
+`secret`, `secret_access_key`, `secret_key`, `session_id`, `session_key`,
+`set-cookie`, `ssn`, `token`, `x-api-key`
 
 Passing `sensitive_keys` replaces this set. To extend it, include it:
 
@@ -31,10 +33,14 @@ configure(sensitive_keys=[*DEFAULT_SENSITIVE_KEYS, "internal_ref"])
 
 - A key matches when it equals a sensitive key, ignoring case (Unicode
   lower-casing for non-ASCII text). Partial matches do not count:
-  `password_hint` does not match `password`.
+  `password_hint` does not match `password`. That is why the default set lists
+  spellings such as `client_secret` and `x-api-key` separately. Add the
+  compound names your application logs.
 - The value of a matching field is replaced by the string `[REDACTED]`, at any
   depth in nested mappings and in mappings inside lists. The key is kept.
   `pattern_replacement` does not apply to key-based redaction.
+- An empty `sensitive_keys` sequence replaces the defaults with nothing, which
+  turns key-based redaction off. Pass `None` for the defaults.
 - Mapping keys also match as UTF-8 `bytes` up to 128 bytes, or as Enum members
   by member name or string value. UTF-8 bytes keys are decoded for output;
   Enum keys retain their serialized value. Invalid UTF-8 or longer bytes keys

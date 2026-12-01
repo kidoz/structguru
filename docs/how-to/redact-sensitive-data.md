@@ -27,9 +27,12 @@ logger.info("payload {}", {"user": "alice", "api_key": "k-1"})
 {"logger":"__main__","level":"INFO","severity":6,"timestamp":"…","service":"app","message":"payload {'user': 'alice', 'api_key': [REDACTED]}"}
 ```
 
-The default keys are `password`, `passwd`, `secret`, `token`, `api_key`,
-`apikey`, `access_token`, `refresh_token`, `authorization`, `cookie`,
-`session_id`, `credit_card`, `ssn`, and `private_key`.
+The default keys are listed in the
+[redaction reference](../reference/redaction.md#default-sensitive-keys). They
+include `password`, `token`, `secret`, `authorization`, `cookie`, `api_key`,
+and common spellings such as `client_secret`, `secret_key`, `auth_token`, and
+`x-api-key`. A key matches as a whole name, ignoring case: `password_hash` and
+`x-usertoken` are not redacted until you add them.
 
 ## Add your own keys
 
@@ -42,7 +45,8 @@ from structguru import DEFAULT_SENSITIVE_KEYS, configure
 configure(sensitive_keys=[*DEFAULT_SENSITIVE_KEYS, "internal_ref"])
 ```
 
-`configure(sensitive_keys=["ssn"])` alone would stop masking `password`.
+`configure(sensitive_keys=["ssn"])` alone would stop masking `password`, and an
+empty sequence turns key redaction off entirely.
 
 ## Mask values by pattern
 

@@ -1156,6 +1156,7 @@ class TestPlaceholderRedaction:
         "template, kwargs, expected",
         [
             ("login token={token}", {"token": "CANARY"}, "login token=[REDACTED]"),
+            ("key {client_secret}", {"client_secret": "CANARY"}, "key [REDACTED]"),
             ("auth {Authorization!r}", {"Authorization": "CANARY"}, "auth '[REDACTED]'"),
             ("pw={creds[password]}", {"creds": {"password": "CANARY"}}, "pw=[REDACTED]"),
             ("{user.api_key:>12}", {"user": SimpleNamespace(api_key="CANARY")}, "  [REDACTED]"),

@@ -299,6 +299,17 @@ and to integers by their decimal digits (a matching integer is emitted as the
 redacted string). If redaction makes two keys of one map equal, the record
 keeps one key with the last value.
 
+`sensitive_keys` replaces the built-in keys rather than adding to them, and an
+empty sequence turns key redaction off. To add your own, spread the defaults.
+Keys match as whole names, case-insensitively: `client_secret` is redacted
+because it is in the default set, `password_hash` is not. Add the compound
+names your code logs.
+
+```python
+from structguru import DEFAULT_SENSITIVE_KEYS, update
+
+update(sensitive_keys=[*DEFAULT_SENSITIVE_KEYS, "internal_ref"])
+```
 Patterns run on Rust's linear-time regex engine (no ReDoS), which rejects
 look-around and backreferences at `update()` time. Most look-behinds rewrite
 as capture groups — `(?<=password=)\S+` becomes `(password=)\S+` with

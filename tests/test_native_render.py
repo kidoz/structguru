@@ -118,6 +118,55 @@ def test_default_sensitive_keys_match_native_redaction() -> None:
         assert native[key] == "[REDACTED]"
 
 
+def test_default_sensitive_keys_cover_common_secret_names() -> None:
+    """Common secret-bearing names are redacted without configuration.
+
+    Keys match by whole name, so each spelling has to be in the default set.
+    """
+    added = {
+        "api-key",
+        "auth_token",
+        "client_secret",
+        "credential",
+        "credentials",
+        "id_token",
+        "jwt",
+        "passphrase",
+        "pwd",
+        "secret_access_key",
+        "secret_key",
+        "session_key",
+        "set-cookie",
+        "x-api-key",
+    }
+    assert added <= structguru.DEFAULT_SENSITIVE_KEYS
+    native = _native_json({}, "info", "m", **dict.fromkeys(sorted(added), "CANARY"))
+    assert "CANARY" not in json.dumps(native)
+    # A compound that only contains a sensitive name is still not matched.
+    compound = _native_json({}, "info", "m", password_hash="kept", token_count=3)
+    assert compound["password_hash"] == "kept"
+    assert compound["token_count"] == 3
+
+
+def test_sensitive_key_bound_through_context_is_redacted() -> None:
+    """A sensitive field bound as request context is redacted like a keyword."""
+    structguru.bind_contextvars(token="CANARY", user="alice")
+    try:
+        native = _native_json({}, "info", "m", password="CANARY")
+    finally:
+        structguru.clear_contextvars()
+    assert native["token"] == "[REDACTED]"
+    assert native["password"] == "[REDACTED]"
+    assert native["user"] == "alice"
+
+    # Bound for one block, the same holds, and nothing else leaks in.
+    with structguru.logger.contextualize(api_key="CANARY"):
+        contextual = _native_json({}, "info", "m")
+    assert contextual["api_key"] == "[REDACTED]"
+    assert "CANARY" not in json.dumps(contextual)
+    assert "user" not in contextual
+
+
 def test_redacted_marker_key_is_stripped_from_output() -> None:
     """A field carrying the marker key never reaches the rendered record."""
     from structguru.redaction import REDACTED_MARKER_KEY

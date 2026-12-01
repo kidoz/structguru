@@ -129,6 +129,10 @@ the mapping is:
 "locals":{"card_token":"'tok_123'","amount":"0","password":"[REDACTED]"}
 ```
 
+`password` is redacted because it is a default sensitive key. `card_token` is
+not: keys match as whole names, so `tok_123` reaches the log as written. Add
+the names your code uses to `sensitive_keys` before enabling locals.
+
 A local named like a sensitive key is redacted, as is any value under a
 sensitive key inside a mapping, list, tuple, named tuple, set, dataclass (with
 its generated `__repr__`), or `SimpleNamespace`. Other objects' own `repr()`
