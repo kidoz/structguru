@@ -115,9 +115,10 @@ settings above, and levels are filtered by `level` and `set_level()`.
 - During `flush()`, `shutdown()`, and reconfiguration, a native writer that
   makes no progress for 10 seconds is abandoned the same way. Records still
   queued are discarded. The write already in progress may finish, and the
-  worker then stops. The warning does not wait on stderr: a full pipe shared
-  with stdout cannot keep the call blocked, and the warning is dropped when
-  stderr cannot accept a write.
+  worker then stops.
+- No structguru diagnostic waits on stderr. When stderr is a pipe nobody
+  reads, warnings are dropped instead of written, so a full pipe shared with
+  stdout cannot keep a logging call, `flush()`, or `shutdown()` blocked.
 - Interpreter exit calls `shutdown()` from an `atexit` handler registered when
   `structguru` is imported. Handlers registered after the import run first and
   can still log.

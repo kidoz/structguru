@@ -1004,3 +1004,171 @@ def test_flush_returns_when_stdout_and_stderr_share_a_full_pipe(tmp_path: Path) 
     rendered = b"".join(output).decode("utf-8", "replace")
     assert "QUEUED-B" not in rendered
     assert "QUEUED-C" not in rendered
+
+
+# Run inside a subprocess after structguru is configured: stderr becomes a pipe
+# that nobody reads until the script drains it at the end. Filling it first
+# makes every later write wait there.
+_FULL_STDERR = """
+    import os
+
+    read_end, write_end = os.pipe()
+    os.set_blocking(write_end, False)
+    try:
+        while True:
+            os.write(write_end, b"x" * 65536)
+    except BlockingIOError:
+        pass
+    finally:
+        os.set_blocking(write_end, True)
+    os.dup2(write_end, 2)
+    os.close(write_end)
+"""
+
+# Let any thread still waiting on stderr finish, so the interpreter can exit.
+_DRAIN_STDERR = """
+    os.set_blocking(read_end, False)
+    try:
+        while os.read(read_end, 1 << 20):
+            pass
+    except BlockingIOError:
+        pass
+"""
+
+
+@pytest.mark.skipif(os.name != "posix", reason="relies on Unix pipe semantics")
+def test_sink_error_warning_on_a_full_stderr_neither_stops_delivery_nor_holds_shutdown(
+    tmp_path: Path,
+) -> None:
+    """A diagnostic waiting on a full stderr must not stop the delivery thread.
+
+    The warning for a raising sink is issued on the delivery thread. If it
+    waited on stderr, that thread would stop delivering to every other sink and
+    would hold the warnings lock that ``shutdown()`` needs for its own warning.
+    """
+    result = tmp_path / "result"
+    env = os.environ.copy()
+    env["STRUCTGURU_AUTOCONFIGURE"] = "0"
+    completed = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            textwrap.dedent(
+                """
+                import json
+                import sys
+                import threading
+                import time
+
+                import structguru as sg
+                from structguru import _runtime
+
+                _runtime._CALLABLE_STALL_TIMEOUT = 0.3
+                delivered = []
+
+                def raising(line):
+                    raise ValueError("synthetic")
+
+                def healthy(line):
+                    delivered.append(json.loads(line)["message"])
+
+                _runtime.configure(
+                    target="memory", overflow="drop", callable_sinks=[raising, healthy]
+                )
+                """
+            )
+            + textwrap.dedent(_FULL_STDERR)
+            + textwrap.dedent(
+                """
+                sg.logger.info("first")
+                sg.logger.info("second")
+                deadline = time.monotonic() + 3
+                while delivered != ["first", "second"] and time.monotonic() < deadline:
+                    time.sleep(0.01)
+                metrics = sg.writer_metrics()
+                returned = threading.Event()
+
+                def stop():
+                    _runtime.shutdown()
+                    returned.set()
+
+                threading.Thread(target=stop, daemon=True).start()
+                with open(sys.argv[1], "w") as status:
+                    json.dump(
+                        {
+                            "delivered": delivered,
+                            "callable_errors": metrics["callable_errors"],
+                            "shutdown_returned": returned.wait(3),
+                        },
+                        status,
+                    )
+                """
+            )
+            + textwrap.dedent(_DRAIN_STDERR),
+            str(result),
+        ],
+        capture_output=True,
+        text=True,
+        timeout=30,
+        env=env,
+    )
+    assert completed.returncode == 0, completed.stderr
+    status = json.loads(result.read_text(encoding="utf-8"))
+    assert status["delivered"] == ["first", "second"]
+    assert status["callable_errors"] == 2
+    assert status["shutdown_returned"] is True
+
+
+@pytest.mark.skipif(os.name != "posix", reason="relies on Unix pipe semantics")
+def test_drop_warning_on_a_full_stderr_does_not_block_the_logging_call(tmp_path: Path) -> None:
+    """Drop mode keeps caller latency flat: its first-drop warning cannot wait on stderr."""
+    result = tmp_path / "result"
+    env = os.environ.copy()
+    env["STRUCTGURU_AUTOCONFIGURE"] = "0"
+    completed = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            textwrap.dedent(
+                """
+                import json
+                import sys
+                import time
+                from dataclasses import replace
+
+                import structguru as sg
+                from structguru import _runtime
+
+                _runtime._CALLABLE_STALL_TIMEOUT = 0.3
+                _runtime.configure(target="memory", overflow="drop")
+                state = _runtime.current_runtime()
+                state.writer.close()
+                # A paused one-slot writer: the first record fills the queue.
+                writer = _runtime._RUST._NativeStringWriter(1, paused=True)
+                _runtime._runtime = replace(state, writer=writer)
+                """
+            )
+            + textwrap.dedent(_FULL_STDERR)
+            + textwrap.dedent(
+                """
+                sg.logger.info("accepted")
+                started = time.monotonic()
+                sg.logger.info("dropped by the native queue")
+                elapsed = time.monotonic() - started
+                metrics = sg.writer_metrics()
+                with open(sys.argv[1], "w") as status:
+                    json.dump({"elapsed": elapsed, "dropped": metrics["dropped"]}, status)
+                """
+            )
+            + textwrap.dedent(_DRAIN_STDERR),
+            str(result),
+        ],
+        capture_output=True,
+        text=True,
+        timeout=30,
+        env=env,
+    )
+    assert completed.returncode == 0, completed.stderr
+    status = json.loads(result.read_text(encoding="utf-8"))
+    assert status["dropped"] == 1
+    assert status["elapsed"] < 2, status

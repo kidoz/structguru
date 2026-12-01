@@ -149,9 +149,14 @@ Abandonment has fixed consequences:
 The native writer has the same limit. When its sink makes no progress for 10
 seconds, `flush()`, `shutdown()`, and reconfiguration abandon it: records still
 queued are discarded, the write already in progress may finish, and the worker
-then stops. The warning does not wait on stderr, so a full pipe shared by
-stdout and stderr cannot hold the caller past the stall limit. The warning is
-dropped when stderr cannot accept a write.
+then stops.
+
+No structguru warning waits on stderr. A full pipe shared by stdout and stderr
+therefore cannot hold a logging call, `flush()`, or `shutdown()` past its
+limit, and it cannot stop the delivery thread: when a sink raises, the warning
+reporting it is dropped if stderr cannot accept a write, and the thread moves
+on to the other sinks. Had the warning waited there, it would also have held
+the interpreter's warnings lock, which the next lifecycle warning needs.
 
 ## What flush() waits for
 

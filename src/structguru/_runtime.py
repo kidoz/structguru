@@ -1196,18 +1196,48 @@ _SHOWWARNMSG_IMPL = getattr(warnings, "_showwarnmsg_impl", None)
 
 
 def _warn(message: str, *, stacklevel: int) -> None:
-    """Issue a diagnostic ``UserWarning`` that never interrupts the caller.
+    """Issue a diagnostic ``UserWarning`` that never interrupts or stalls the caller.
 
     Diagnostics must not make logging fail. When a warnings filter turns the
     warning into an exception (``-W error``), the exception is reported through
     ``sys.unraisablehook`` instead, as CPython reports errors it cannot raise.
     ``stacklevel`` counts from the caller of this function.
+
+    The warning cannot stall the caller on stderr either. A catcher on this
+    thread, or a replaced ``showwarning``, receives it as usual. Otherwise the
+    text is written when stderr can accept it; a write that does not finish
+    quickly is left to a daemon. A full stderr drops the diagnostic instead:
+    ``warnings.warn`` holds the process-wide warnings lock while it waits
+    there, and every later diagnostic, including the one reporting a stalled
+    sink, would wait for that lock.
     """
+    if _warning_is_intercepted():
+        try:
+            warnings.warn(message, stacklevel=stacklevel + 1)
+        except Exception as exc:  # noqa: BLE001 - diagnostics must never break logging
+            assert _RUST is not None
+            _RUST.report_unraisable(exc)
+        return
+    if _stderr_is_writable() is False:
+        return
     try:
-        warnings.warn(message, stacklevel=stacklevel + 1)
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.warn(message, stacklevel=stacklevel + 1)
     except Exception as exc:  # noqa: BLE001 - diagnostics must never break logging
         assert _RUST is not None
         _RUST.report_unraisable(exc)
+        return
+    for item in caught:
+        _write_warning_nonblocking(item)
+
+
+def _warn_from_native(message: str, stacklevel: int) -> None:
+    """Issue a diagnostic raised by the native dispatcher (a drop or a sink error).
+
+    ``stacklevel`` counts from the Python frame that called into the native
+    dispatcher; this function and [`_warn`] add one frame each.
+    """
+    _warn(message, stacklevel=stacklevel + 1)
 
 
 def _warnings_are_recorded() -> bool:
@@ -1219,6 +1249,14 @@ def _warnings_are_recorded() -> bool:
         return True
     impl = getattr(warnings, "_showwarnmsg_impl", None)
     return _SHOWWARNMSG_IMPL is not None and impl is not _SHOWWARNMSG_IMPL
+
+
+def _warning_is_intercepted() -> bool:
+    """Return whether a catcher or a replaced ``showwarning`` receives the warning."""
+    if _warnings_are_recorded():
+        return True
+    original_show = getattr(warnings, "_showwarning_orig", None)
+    return original_show is not None and warnings.showwarning is not original_show
 
 
 # A full stderr must not add another stall on top of the sink timeout. A healthy
@@ -1291,37 +1329,6 @@ def _write_warning_nonblocking(item: warnings.WarningMessage) -> None:
     _write_stream_bounded(stream, text)
 
 
-def _warn_without_blocking(message: str, *, stacklevel: int) -> None:
-    """Issue a diagnostic that cannot stall the caller on stderr.
-
-    A stall timeout is worthless if the warning that reports it writes to the
-    same full pipe (``2>&1``) and waits there. Filters still apply. A catcher
-    on this thread receives the warning as usual, because recording does not
-    touch stderr. Otherwise the text is written when stderr can accept it.
-    A full pipe drops the diagnostic, and a write that does not finish quickly
-    is left to a daemon.
-    """
-    original_show = getattr(warnings, "_showwarning_orig", None)
-    if _warnings_are_recorded() or (
-        original_show is not None and warnings.showwarning is not original_show
-    ):
-        # The extra frame is this function. A replaced showwarning is the
-        # caller's hook; it chooses its own I/O.
-        _warn(message, stacklevel=stacklevel + 1)
-        return
-    try:
-        with warnings.catch_warnings(record=True) as caught:
-            warnings.warn(message, stacklevel=stacklevel + 1)
-    except Exception as exc:  # noqa: BLE001 - diagnostics must never break logging
-        assert _RUST is not None
-        _RUST.report_unraisable(exc)
-        return
-    if not caught:
-        return
-    for item in caught:
-        _write_warning_nonblocking(item)
-
-
 def _note_drop() -> None:
     """Emit a rate-limited warning when the queue drops a record (drop mode)."""
     global _drop_count
@@ -1355,7 +1362,7 @@ def _note_abandoned(count: int) -> None:
             if _callable_dispatcher.idle()
             else ""
         )
-        _warn_without_blocking(
+        _warn(
             f"structguru abandoned {count} callable sink delivery record(s): a sink "
             f"did not return within {_CALLABLE_STALL_TIMEOUT:g}s{halted}",
             stacklevel=3,
@@ -1365,7 +1372,7 @@ def _note_abandoned(count: int) -> None:
 def _note_writer_abandoned(count: int) -> None:
     """Warn when a stalled native sink forced the writer to abandon records."""
     if count:
-        _warn_without_blocking(
+        _warn(
             f"structguru abandoned {count} native record(s): the writer's sink made "
             f"no progress for {_CALLABLE_STALL_TIMEOUT:g}s; the writer is disabled",
             stacklevel=3,
@@ -1406,7 +1413,7 @@ def flush() -> None:
     # submission. Reentrant stream/Sentry calls exclude their own active lease.
     stalled = _wait_for_submissions(_CALLABLE_STALL_TIMEOUT)
     if stalled:
-        _warn_without_blocking(
+        _warn(
             f"structguru flush stopped waiting for {stalled} log submission(s) after "
             f"{_CALLABLE_STALL_TIMEOUT:g}s without progress",
             stacklevel=3,

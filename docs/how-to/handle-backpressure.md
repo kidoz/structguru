@@ -91,11 +91,22 @@ before they are rendered or queued. See
 
 A callable or `logger.add()` sink that makes no progress for 10 seconds while
 `flush()`, `shutdown()`, `configure()`, `update()`, or `logger.remove()` waits
-for it is abandoned with a warning, so the process does not hang. After an
-abandonment, callable delivery stays off until the next `configure()`. A slow
-sink that keeps completing deliveries is not abandoned. A native writer that
-stalls the same way is abandoned too: records still queued are discarded, and
-the warning itself does not wait on a full stderr.
+for it is abandoned with a warning, so the process does not hang. After `flush()`
+or `logger.remove()` abandons the dispatch queue, callable delivery stays off
+until the next `configure()` or `update()` that changes an option other than
+`level`. A slow sink that keeps completing deliveries is not abandoned. A
+native writer that stalls the same way is abandoned too: records still queued
+are discarded.
+
+## Keep a stalled stderr from holding the process
+
+structguru's own diagnostics never wait on stderr. When stderr is a pipe
+nobody reads, such as a stalled log collector behind `2>&1`, a warning is
+dropped instead of written, so it cannot hold a logging call, `flush()`, or
+`shutdown()`, and the delivery thread keeps serving the other sinks. With room
+in the pipe the warning is written as usual, and a `warnings` catcher on the
+thread still receives it. A stderr that reports room but blocks anyway, on a
+hung network file system for example, is not covered.
 
 ## Wait for buffered records
 

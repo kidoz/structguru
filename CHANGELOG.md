@@ -31,6 +31,11 @@ All notable changes to this project are documented here. The format is based on
 - Add `SECURITY.md`, and document in the Django guide that a `StructguruHandler`
   in `dictConfig` does not suspend raw delivery to `logger.add()` sinks.
 
+### Fixed
+
+- Stop `shutdown()` and `flush()` from hanging when stderr is a pipe nobody
+  reads. structguru's warnings never wait on stderr, and a failing callable
+  sink no longer stalls the delivery thread.
 ## [1.7.2] - 2026-11-18
 
 ### Changed

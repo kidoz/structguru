@@ -16,25 +16,35 @@
 
 use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
-use std::ffi::CString;
 use std::ops::{Deref, DerefMut};
 use std::sync::atomic::{AtomicBool, AtomicPtr, AtomicU8, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError, Weak};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
-use pyo3::exceptions::{PyRuntimeError, PyUserWarning};
+use pyo3::exceptions::PyRuntimeError;
 use pyo3::prelude::*;
+use pyo3::sync::PyOnceLock;
 use pyo3::types::{PyDict, PyString};
 
-/// Issue a `UserWarning` that can never interrupt the caller.
+/// Issue a `UserWarning` that can neither interrupt nor stall the caller.
 ///
 /// A diagnostic about logging must not make logging fail: when a warnings
 /// filter turns it into an exception (`-W error`), the exception goes to
-/// `sys.unraisablehook`, as CPython reports errors it cannot raise.
+/// `sys.unraisablehook`, as CPython reports errors it cannot raise. The Python
+/// diagnostic path records the warning and writes it with a bound, so this
+/// thread never waits on stderr: that would stop it delivering to every other
+/// sink, and it would hold the warnings lock that `shutdown()` later needs.
 fn warn(py: Python<'_>, message: &str, stacklevel: i32) {
-    let message = CString::new(message.replace('\0', "\\0")).expect("NUL bytes are escaped");
-    if let Err(error) = PyErr::warn(py, &py.get_type::<PyUserWarning>(), &message, stacklevel) {
+    static WARN: PyOnceLock<Py<PyAny>> = PyOnceLock::new();
+    let issued = WARN
+        .get_or_try_init(py, || {
+            py.import("structguru._runtime")?
+                .getattr("_warn_from_native")
+                .map(Bound::unbind)
+        })
+        .and_then(|warn| warn.bind(py).call1((message, stacklevel)).map(|_| ()));
+    if let Err(error) = issued {
         error.write_unraisable(py, None);
     }
 }

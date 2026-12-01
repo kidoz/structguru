@@ -8,6 +8,7 @@ mode, OpenTelemetry enrichment, backtracking and integer redaction, an
 
 from __future__ import annotations
 
+import warnings
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
@@ -132,7 +133,10 @@ def test_bench_native_overflow_drop_when_queue_is_full(benchmark: Any) -> None:
     _runtime._runtime = replace(state, writer=paused)
     original.close()
     try:
-        logger.info("prime the drop warning")
+        with warnings.catch_warnings():
+            # The first drop warns by design; the timed calls must not.
+            warnings.simplefilter("ignore", UserWarning)
+            logger.info("prime the drop warning")
 
         @benchmark
         def _() -> None:
