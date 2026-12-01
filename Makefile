@@ -50,17 +50,19 @@ rust-check: ## Run all required Rust source quality gates
 
 check: python-check rust-check ## Run the complete Python and Rust quality gate
 
-clean: ## Remove build artifacts and caches
+clean: ## Remove build artifacts and caches (nothing else runs it; an explicit opt-in)
 	rm -rf dist/ build/ target/ src/*.egg-info .mypy_cache .pytest_cache .ruff_cache
-	find . -type d -name __pycache__ -exec rm -rf {} + 2>/dev/null || true
+	find . \( -path ./.venv -o -path ./target -o -path ./.uv-cache \) -prune -o \
+		-type d -name __pycache__ -exec rm -rf {} + 2>/dev/null || true
 
-build: clean ## Build sdist and wheel
+build: ## Build sdist and wheel
 	uv build
 
 # Escape hatches only: the canonical publish path is the wheels.yml workflow
-# (Trusted Publishing). Local publishes must still pass the full quality gate.
-publish-test: check build ## Publish to TestPyPI
+# (Trusted Publishing). Local publishes must pass the full quality gate and
+# the dependency audit first.
+publish-test: check audit build ## Publish to TestPyPI
 	uv publish --publish-url https://test.pypi.org/legacy/
 
-publish: check build ## Publish to PyPI
+publish: check audit build ## Publish to PyPI
 	uv publish

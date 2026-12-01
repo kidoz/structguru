@@ -19,6 +19,9 @@ All notable changes to this project are documented here. The format is based on
 - Treat a blank environment value as unset instead of failing the import.
 - Escape every invisible Unicode format character in console output. The
   zero-width joiners and the soft hyphen stay literal.
+- Make `make build` stop depending on `make clean`, and run the dependency
+  audit before the local publish targets.
+
 ## [1.7.2] - 2026-11-18
 
 ### Changed
