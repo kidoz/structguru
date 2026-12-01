@@ -54,6 +54,10 @@ All notable changes to this project are documented here. The format is based on
   raw delivery, and take its fork guard before the process-wide locks.
 - Contain a non-string logger name in the stdlib bridge instead of raising
   into the application's logging call.
+- Correct stale statements in the reference and how-to pages, and make tests
+  that depended on run order assert that invalid settings leave the active
+  runtime untouched.
+
 ## [1.7.2] - 2026-11-18
 
 ### Changed

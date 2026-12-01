@@ -44,6 +44,9 @@ and duration:
 
 - Place it **after** `AuthenticationMiddleware` to also bind `user_id` for
   authenticated users; placed before it, `request.user` does not exist yet.
+  Reading `request.user` resolves Django's lazy user object, so with the
+  middleware in place every request loads the session and the user, including
+  views that never look at `request.user`.
 - The request ID comes from an incoming `X-Request-ID` header when it holds a
   valid value, and is otherwise generated.
 - `build_logging_config()` configures Django's standard-library logging only.

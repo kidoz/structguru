@@ -142,6 +142,16 @@ bounded rendering prefix before truncation: at most
 applying. Patterns requiring later context can miss visible text. See
 [Redact sensitive data](redact-sensitive-data.md).
 
+## Decide whether to enable locals
+
+Every local of every kept frame is rendered with its `repr()`, so anything a
+frame holds can end up in the log: request data, the text of connection and
+client objects, tokens stored under names the redaction keys do not list.
+Leave `exception_include_locals` off in production unless the frames you need
+carry no such values. When it is on, list the secret-bearing names in
+`sensitive_keys`, add patterns for what other objects' text contains, and
+keep `exception_max_local_repr` small.
+
 ## Format tracebacks faster
 
 Formatted tracebacks include CPython's per-frame position markers (the `~~~^^^`

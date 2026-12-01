@@ -176,12 +176,12 @@ fails a record.
 |---|---|
 | `None` | `null` |
 | `bool` | `true` or `false` |
-| `int` and subclasses | number; integers outside the 64-bit range are written as JSON numbers with all digits |
+| `int` and subclasses | number; integers outside the 64-bit range are written as JSON numbers with all digits, up to `sys.get_int_max_str_digits()` digits (4300 by default). Beyond that the value is `<unsupported: int>`. |
 | `float` and subclasses (`numpy.float64`) | number; NaN and infinities become `null` |
 | `str` and subclasses | string; an unpaired surrogate becomes U+FFFD, and a surrogate pair split across two code points becomes the character it encodes |
 | `dict` and subclasses | object (see [Mapping keys](#mapping-keys)) |
 | `list`, `tuple`, named tuples | array |
-| objects whose type defines `isoformat()` (`datetime`, `date`, `time`) | the `isoformat()` string |
+| instances of `datetime.datetime`, `datetime.date`, or `datetime.time`, subclasses included | the `isoformat()` string. Another type that merely defines `isoformat()` is not converted. |
 | `uuid.UUID` | canonical string form |
 | `Enum` member | its `value`, converted by these rules (an `IntEnum` member becomes a number) |
 | dataclass instance | object of its fields, in field order |

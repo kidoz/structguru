@@ -48,9 +48,12 @@ class StructguruMiddleware:
         Request metadata takes precedence if an extracted name collides with
         ``request_id``, ``method``, ``path``, or ``client_ip``. Values must be
         UTF-8 and printable (otherwise they are dropped) and are truncated to
-        256 characters. Credential-bearing headers (``authorization``,
-        ``cookie``, ``x-api-key``, and any name containing an active sensitive
-        key, such as ``x-auth-token``) are bound as ``[REDACTED]``.
+        256 characters. Credential-bearing headers are bound as ``[REDACTED]``:
+        the well-known ones (``authorization``, ``cookie``, ``x-api-key``, and
+        the others the reference lists), and any header in which a run of
+        consecutive ``-`` or ``_`` separated words equals an active sensitive
+        key, such as ``x-auth-token``. A name that only contains part of a key
+        is not redacted.
     """
 
     def __init__(

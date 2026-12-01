@@ -77,6 +77,12 @@ catastrophic backtracking. The engine does not support look-around or
 backreferences: such a pattern raises `ValueError` from `configure()` or
 `update()`, at setup time rather than at log time.
 
+Its syntax is not Python's `re`. The difference to know when porting a pattern
+is `$`: it matches only at the very end of the text, not before a trailing
+newline, so `password=\S+$` leaves a value that ends in `\n` unredacted. Drop
+the anchor, or make the optional newline part of the pattern
+(`password=\S+\n?$`) when consuming it in the replacement is acceptable.
+
 ## Keep a prefix with a capture group
 
 `pattern_replacement` expands capture groups (`$1`, `${name}`; `$$` for a
@@ -142,6 +148,15 @@ logger.info("creds {}", creds)  # Creds.__str__ output: only patterns apply
 ```
 
 Pass such values as fields, or add a pattern for what their text contains.
+
+A positional argument has no key, so key redaction cannot apply to it either:
+
+```python
+logger.info("password={}", password)  # the secret is interpolated as given
+logger.info("password={password}", password=password)  # "[REDACTED]"
+```
+
+Name the secret in the placeholder, or pass it only as a field.
 
 ## Cover exception locals
 

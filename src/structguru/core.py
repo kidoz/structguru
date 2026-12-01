@@ -756,7 +756,8 @@ class Logger:
     *   ``bind()`` — create child loggers with persistent context.
     *   ``contextualize()`` — add request-scoped context via *contextvars*.
     *   ``add()`` / ``remove()`` — manage logging handlers (sinks).
-    *   ``opt()`` — include exception info or stack traces for one call.
+    *   ``opt()`` — return a logger with exception info or a stack pre-set for
+        every call it makes.
 
     Field values are rendered natively: JSON scalars, mappings, sequences,
     ``datetime``/``date``, ``UUID``, ``Enum`` (by value), and dataclasses. A

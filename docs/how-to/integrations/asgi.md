@@ -76,8 +76,11 @@ app.add_middleware(StructguruMiddleware, extract_headers=["x-tenant-id", "x-api-
 ```
 
 Each header is bound under its lower-case name. Credential-bearing headers
-(such as `authorization`, `cookie`, `x-api-key`, or any name containing an
-active sensitive key) are bound as `[REDACTED]`. Values that are not printable
+are bound as `[REDACTED]`: the well-known ones (`authorization`, `cookie`,
+`x-api-key`, and the others the reference lists), and any header in which a
+run of consecutive `-`- or `_`-separated words equals an active sensitive key,
+such as `x-session-id` for `session_id`. A name that only contains part of a
+key, such as `x-usertoken`, is not redacted. Values that are not printable
 UTF-8 are dropped, and long values are truncated. For the exact rules, see
 [ASGI integration](../../reference/integrations/asgi.md).
 

@@ -241,7 +241,8 @@ values out of its `repr()`, so a logger held in a local does not expose them.
 
 The default formatted traceback is a single string field, so patterns cover
 it, including the exception messages and source lines it contains.
-[Log exceptions](../how-to/log-exceptions.md) discusses when to enable locals.
+[Log exceptions](../how-to/log-exceptions.md) shows what enabling locals
+exposes and when to do it.
 
 ## Beyond the renderer
 

@@ -56,10 +56,13 @@ and `stack_info`. `catch()` accepts the exception types, `level`, `message`, and
 nothing else: there is no per-sink format, filter, serialization switch, or
 rotation. Every sink receives the same rendered line, JSON or console as
 chosen by `configure(format=...)`, ending in a newline. A sink can be a
-callable, a file path, a text stream, or a `logging.Handler`, and all of them
-are called off the logging thread through a bounded queue (see
-[Delivery and lifecycle](delivery-and-lifecycle.md)). loguru calls its
-handlers synchronously unless `enqueue=True` is set.
+callable, a file path, a text stream, or a `logging.Handler`. For structguru's
+own records every sink is called off the logging thread through a bounded
+queue (see [Delivery and lifecycle](delivery-and-lifecycle.md)). Third-party
+standard-library records reach `add()` sinks on the standard library's own
+calling thread, synchronously, unless the
+[stdlib bridge](../how-to/capture-stdlib-logging.md) is installed. loguru
+calls its handlers synchronously unless `enqueue=True` is set.
 
 **There is no default handler to remove.** loguru starts with a text handler
 on stderr, and a common first step is `logger.remove()` followed by

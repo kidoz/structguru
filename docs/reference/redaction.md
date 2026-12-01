@@ -49,7 +49,9 @@ configure(sensitive_keys=[*DEFAULT_SENSITIVE_KEYS, "internal_ref"])
   replaces that whole text with `[REDACTED]`.
 - In the message, a placeholder whose name, attribute, or index names a
   sensitive key (`{token}`, `{creds[password]}`, `{user.password}`) is
-  interpolated as `[REDACTED]`; the value is not looked up.
+  interpolated as `[REDACTED]`; the value is not looked up. A positional
+  placeholder has no key, so `logger.info("password={}", password)` is covered
+  by `sensitive_patterns` only.
 - A mapping, sequence, set, dataclass, or namespace that a placeholder
   interpolates as its `repr()` renders with the values under sensitive keys
   replaced by `[REDACTED]`.
@@ -92,10 +94,20 @@ numbered group, `${name}` for a named group, and `$$` for a literal `$`.
 When evaluating a backtracking pattern exceeds the backtrack limit, the entire
 string being matched is replaced by `[REDACTED]`.
 
+### Pattern syntax
+
+Patterns use the syntax of the Rust `regex` crate, not Python's `re`. Besides
+the missing look-around and backreferences, the difference to know when porting
+a pattern is `$`: it matches only at the very end of the text, not before a
+trailing newline, so `password=\S+$` leaves a value that ends in `\n`
+unredacted. Drop the anchor, or make the optional newline part of the pattern
+(`password=\S+\n?$`) when consuming it in the replacement is acceptable.
+
 ## What is not redacted
 
 - The `timestamp`, `level`, and `severity` fields.
 - Floats, booleans, and `null` (by patterns).
+- A value passed as a positional message argument; it has no key to match.
 - The arguments of `metric_processor`: it runs before rendering and receives
   unredacted field values. Its `"event"` message has only placeholder
   redaction applied.

@@ -34,6 +34,8 @@ Combines a loguru-style API — brace formatting, `bind`, `contextualize`, `opt`
 - **SQLAlchemy** — slow query detection and logging
 - **gRPC** — server interceptor with per-RPC context binding
 - **Sentry** — forward log events as breadcrumbs/events with configurable severity
+- **httpx** — outbound request logging hooks
+- **requests** — a `Session` subclass that logs outbound requests
 
 ## Installation
 
@@ -145,7 +147,7 @@ logger.fatal("Alias for critical")
 
 ### Brace formatting
 
-Arguments used in `str.format` placeholders are consumed by formatting (matching loguru behaviour). Extra kwargs that are **not** in any placeholder are forwarded as structured fields:
+Arguments used in `str.format` placeholders are consumed by formatting, so they appear in the message and not again as fields (loguru keeps them in its `extra`). Extra kwargs that are **not** in any placeholder are forwarded as structured fields:
 
 ```python
 from structguru import logger
@@ -161,7 +163,9 @@ The message is formatted whenever positional or keyword arguments are passed, as
 do not count, so `logger.exception("{{x}}")` logs `{{x}}` like `logger.error`. Fields
 named in a nested format spec (`"{x:{width}}"`) are consumed too. A placeholder that
 names a sensitive key — as the root (`{token}`) or an attribute or index
-(`{creds[password]}`) — is interpolated as `[REDACTED]`. A mapping, sequence, set,
+(`{creds[password]}`) — is interpolated as `[REDACTED]`. A positional argument has no
+key: `logger.info("password={}", password)` is covered by `sensitive_patterns` only, so
+pass a secret by name. A mapping, sequence, set,
 dataclass, or namespace interpolated whole (`{creds}`) renders with the values under
 sensitive keys redacted; other objects' own `str()` text is covered by
 `sensitive_patterns` only. The message is positional-only,
@@ -312,6 +316,14 @@ from structguru import DEFAULT_SENSITIVE_KEYS, update
 
 update(sensitive_keys=[*DEFAULT_SENSITIVE_KEYS, "internal_ref"])
 ```
+
+Patterns use the syntax of Rust's `regex` crate. It differs from Python's `re`
+in one place that matters when porting a pattern: `$` matches only at the very
+end of the text, not before a trailing newline, so `password=\S+$` leaves a
+value that ends in `\n` unredacted. Drop the anchor, or make the optional
+newline part of the pattern (`password=\S+\n?$`) when consuming it in the
+replacement is acceptable.
+
 Patterns run on Rust's linear-time regex engine (no ReDoS), which rejects
 look-around and backreferences at `update()` time. Most look-behinds rewrite
 as capture groups — `(?<=password=)\S+` becomes `(password=)\S+` with
@@ -420,7 +432,9 @@ traceback still ship:
 - `<cycle: dict>` for a container that refers back to itself.
 - `<max depth exceeded>` beyond 64 levels of nesting.
 
-Integers outside the 64-bit range are written as JSON numbers, `int` and
+Integers outside the 64-bit range are written as JSON numbers, up to
+`sys.get_int_max_str_digits()` digits (4300 by default); a longer one becomes
+`<unsupported: int>`. `int` and
 `float` subclasses (such as `numpy.float64`) are written by value, non-string
 mapping keys are rendered as strings (`{200: 3}` becomes `{"200": 3}`), and
 each unpaired surrogate in text becomes one U+FFFD while a split surrogate pair
