@@ -221,7 +221,8 @@ Three properties of the design depend on that:
   the redacted event) keep structlog's `(logger, method_name, event_dict)`
   call signature, so structlog-style processors fit. But each receives a new
   top-level dictionary and its return value is discarded, so a hook is not a
-  way to change the record.
+  way to change the record. A hook does not feed itself either: a record it
+  logs is written without reaching any hook again.
 
 The trade-off is that you cannot add a custom field transformation or a new
 output format from Python. What remains is enough for most needs: fields come

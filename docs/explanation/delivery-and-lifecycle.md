@@ -103,7 +103,10 @@ Three rules keep sink code from turning against the logging system:
   reach the native writer. Without this rule a sink that logs would feed its
   own queue, and in block mode it could wait for space that only it can free.
   The rule covers both delivery paths: native records, and raw
-  standard-library records delivered to `logger.add()` sinks.
+  standard-library records delivered to `logger.add()` sinks. The same holds
+  for the hooks a record passes through: a record logged inside a
+  `metric_processor`, `sentry_processor`, or `stream_sink` hook skips them, so
+  a hook that logs does not recurse.
 - **Failures stay on the delivery thread.** An exception raised by a sink,
   including `SystemExit` and `KeyboardInterrupt`, is counted in
   `callable_errors`, with a warning for the first and every 1000th, and the

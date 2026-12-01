@@ -48,6 +48,8 @@ All notable changes to this project are documented here. The format is based on
   raw standard-library delivery.
 - Bound the wait for a log file's sidecar lock in `configure()` and in forked
   children.
+- Stop metric, Sentry, and stream-sink hooks that log from recursing to the
+  recursion limit.
 ## [1.7.2] - 2026-11-18
 
 ### Changed

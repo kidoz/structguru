@@ -18,7 +18,8 @@ import sys
 import threading
 import traceback
 import warnings
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass, replace
 from types import TracebackType
 from typing import Any, Protocol, TypedDict, Unpack, cast
@@ -384,6 +385,30 @@ def remove_callable_sink(token: int, *, finalizer: Callable[[], None] | None = N
     return removed
 
 
+_hook_depth = threading.local()
+
+
+def _in_hook() -> bool:
+    """Return whether this thread is running a metric, Sentry, or stream hook."""
+    return getattr(_hook_depth, "count", 0) > 0
+
+
+@contextmanager
+def _hook_scope() -> Iterator[None]:
+    """Run a logging hook that may itself log.
+
+    A metric, Sentry, or stream hook that logs would re-enter the slow path
+    for its own record, and so on up to the recursion limit, writing a record
+    each time with no diagnostic. A record logged inside a hook skips the
+    hooks, as one logged inside a callable sink skips callable delivery.
+    """
+    _hook_depth.count = getattr(_hook_depth, "count", 0) + 1
+    try:
+        yield
+    finally:
+        _hook_depth.count -= 1
+
+
 def notify_metrics(
     method: str,
     message: str,
@@ -396,17 +421,19 @@ def notify_metrics(
     pre-``EventRenamer``-shaped event dict, matching what ``MetricProcessor``
     sees on the standard path. The message always occupies ``"event"``, as in
     ``notify_sentry``: a user field by that name renders natively but must
-    not change which metrics fire. No-op when no processor is configured; hook
-    errors are swallowed — metrics must never break logging.
+    not change which metrics fire. No-op when no processor is configured, or
+    for a record logged inside a hook; hook errors are swallowed — metrics
+    must never break logging.
     """
     state = runtime or current_runtime()
-    if state is None or state.metric_processor is None:
+    if state is None or state.metric_processor is None or _in_hook():
         return
     event_dict = {"event": message, **fields}
     if "event" in fields:
         event_dict["event"] = message
     try:
-        state.metric_processor(None, method, event_dict)
+        with _hook_scope():
+            state.metric_processor(None, method, event_dict)
     except Exception:  # noqa: BLE001 - hooks must never break logging
         pass
 
@@ -424,10 +451,11 @@ def notify_sentry(
     ``capture_raw_exceptions`` attribute is explicitly true. Field values and
     the message are reconstructed from the JSON produced by the Rust renderer,
     guaranteeing that key and pattern redaction runs before third-party export.
-    Hook errors are swallowed — Sentry must never break logging.
+    No-op for a record logged inside a hook. Hook errors are swallowed —
+    Sentry must never break logging.
     """
     state = runtime or current_runtime()
-    if state is None or state.sentry_processor is None:
+    if state is None or state.sentry_processor is None or _in_hook():
         return
     try:
         rendered = json.loads(redacted_line)
@@ -448,7 +476,8 @@ def notify_sentry(
                 if getattr(state.sentry_processor, "capture_raw_exceptions", False) is True
                 else bool(exc_info)
             )
-        state.sentry_processor(None, method, event_dict)
+        with _hook_scope():
+            state.sentry_processor(None, method, event_dict)
     except Exception:  # noqa: BLE001 - hooks must never break logging
         pass
 
@@ -1129,7 +1158,9 @@ def render_and_enqueue(
             contextvars,
             exception,
             stack,
-            runtime.sentry_processor is not None,
+            # A record logged inside a hook never reaches the Sentry hook, so
+            # it needs no JSON copy.
+            runtime.sentry_processor is not None and not _in_hook(),
             created,
         )
         if outcome:
@@ -1143,9 +1174,10 @@ def render_and_enqueue(
         # writer accepted just before a reconfiguration swapped the runtime still
         # reaches the stream, the callable sinks (through the replacement queue
         # generation, which delivers after its predecessors), and Sentry.
-        if runtime.stream_sink is not None:
+        if runtime.stream_sink is not None and not _in_hook():
             try:
-                runtime.stream_sink.write(line)
+                with _hook_scope():
+                    runtime.stream_sink.write(line)
             except Exception as exc:  # noqa: BLE001 - stream errors must never break logging
                 _note_stream_error(exc)
         # A stopped dispatcher ignores the line, so callable sinks receive nothing

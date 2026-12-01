@@ -241,7 +241,9 @@ sink never sees the same record twice.
 
 Logs emitted inside a sink callback, whether it received a native record or a
 raw stdlib one, reach the native writer but skip callable and `logger.add()`
-sinks, preventing recursive delivery and worker deadlocks. Outside callbacks,
+sinks, preventing recursive delivery and worker deadlocks. The same holds for a
+record logged inside a `metric_processor`, `sentry_processor`, or `stream_sink`
+hook: it skips the hooks. Outside callbacks,
 `logger.remove()` waits for producers that already selected the removed sink
 and for raw stdlib deliveries in progress. Lifecycle calls inside a callback,
 including a stdlib handler's `emit()` on the raw path, cannot wait for the

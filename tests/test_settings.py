@@ -320,6 +320,89 @@ def test_level_change_during_record_preserves_all_deliveries(change: Any, format
     assert [event["event"] for event in sentry] == ["already admitted"]
 
 
+@pytest.mark.parametrize("destination", ["metric", "sentry", "stream"])
+def test_a_hook_that_logs_does_not_recurse(destination: str) -> None:
+    """A record logged inside a hook reaches the writer, and skips the hooks.
+
+    The hook used to be invoked again for that record, and so on up to the
+    recursion limit: about 170 records from one, with no diagnostic.
+    """
+    calls = {"metric": 0, "sentry": 0, "stream": 0}
+
+    def metric(_logger: object, _method: str, _event: dict[str, Any]) -> None:
+        calls["metric"] += 1
+        logger.info("from the hook")
+
+    def sentry(_logger: object, _method: str, _event: dict[str, Any]) -> None:
+        calls["sentry"] += 1
+        logger.info("from the hook")
+
+    class Stream:
+        def write(self, line: str) -> None:
+            calls["stream"] += 1
+            logger.info("from the hook")
+
+    configure(
+        target="memory",
+        metric_processor=metric if destination == "metric" else None,
+        sentry_processor=sentry if destination == "sentry" else None,
+        stream_sink=Stream() if destination == "stream" else None,
+    )
+    logger.info("trigger")
+    flush()
+    messages = [json.loads(line)["message"] for line in _runtime.drain_messages()]
+    # The metric hook runs before its record is rendered and enqueued; the
+    # Sentry and stream hooks run after.
+    expected = (
+        ["from the hook", "trigger"] if destination == "metric" else ["trigger", "from the hook"]
+    )
+    assert messages == expected
+    assert calls[destination] == 1
+    assert sum(calls.values()) == 1
+
+
+def test_hooks_observe_the_record_without_transforming_it() -> None:
+    """Hooks see the record as logged and cannot change what is rendered.
+
+    `metric_processor` runs before redaction and sees cleartext fields. Its
+    return value, and anything it writes into the mapping it was given, leave
+    the record unchanged.
+    """
+    lines: list[str] = []
+    sentry: list[dict[str, Any]] = []
+
+    def metrics(_logger: object, method: str, event: dict[str, Any]) -> dict[str, Any]:
+        assert method == "info"
+        assert event["password"] == "SYNTHETIC_CLEARTEXT"
+        event["password"] = "changed"
+        event["injected"] = "not a field"
+        return {"message": "replaced"}
+
+    configure(
+        target="memory",
+        metric_processor=metrics,
+        callable_sinks=[lines.append],
+        sentry_processor=lambda _logger, method, event: sentry.append(event),
+    )
+    logger.info("as logged", password="SYNTHETIC_CLEARTEXT", keep=1)
+    flush()
+
+    rendered = _runtime.drain_messages()
+    assert rendered == lines
+    assert len(rendered) == 1
+    [record] = [json.loads(line) for line in rendered]
+    assert record["message"] == "as logged"
+    assert record["password"] == "[REDACTED]"
+    assert record["keep"] == 1
+    assert "injected" not in record
+    assert "SYNTHETIC_CLEARTEXT" not in rendered[0]
+    # The Sentry hook receives what the renderer produced: the redacted event.
+    [event] = sentry
+    assert event["event"] == "as logged"
+    assert event["password"] == "[REDACTED]"
+    assert "injected" not in event
+
+
 @pytest.mark.parametrize(
     "environ, level",
     [({"LOG_LEVEL": "10"}, 10), ({"STRUCTGURU_LEVEL": " 25 "}, 25), ({"LOG_LEVEL": "0"}, 0)],

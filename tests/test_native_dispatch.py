@@ -1267,28 +1267,30 @@ def test_fork_inside_stream_preserves_surviving_submission_leases() -> None:
                 from structguru import _runtime
 
                 pid = None
-                depth = 0
                 class Stream:
                     def write(self, line):
-                        global pid, depth
-                        depth += 1
-                        if depth == 1:
-                            sg.logger.info('nested')
-                        elif depth == 2:
-                            pid = os.fork()
-                            if pid == 0:
-                                lease = _runtime._begin_submission()
-                                _runtime._end_submission(lease)
-                                pending = []
-                                waiter = threading.Thread(
-                                    target=lambda: pending.append(
-                                        _runtime._wait_for_submissions(0.01)
-                                    )
+                        global pid
+                        if pid is not None:
+                            return
+                        # Two leases of this thread are open at the fork: the
+                        # record's own, and this one begun for the occasion.
+                        held = _runtime._begin_submission()
+                        pid = os.fork()
+                        if pid == 0:
+                            lease = _runtime._begin_submission()
+                            _runtime._end_submission(lease)
+                            pending = []
+                            waiter = threading.Thread(
+                                target=lambda: pending.append(
+                                    _runtime._wait_for_submissions(0.01)
                                 )
-                                waiter.start()
-                                waiter.join(1)
-                                assert pending == [2], pending
-                                sg.flush()  # Does not wait on this thread's leases.
+                            )
+                            waiter.start()
+                            waiter.join(1)
+                            assert pending == [2], pending
+                            sg.flush()  # Does not wait on this thread's leases.
+                        else:
+                            _runtime._end_submission(held)
 
                 signal.alarm(4)
                 sg.configure(target='memory', stream_sink=Stream())

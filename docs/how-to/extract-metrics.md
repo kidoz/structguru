@@ -47,11 +47,13 @@ Prometheus counter's `inc()` and a histogram's `observe()`.
 
 ## Know which records reach the processor
 
-- It runs on the logging thread, before rendering, for every record that is
-  kept. Records removed by the level threshold, sampling, or rate limiting never
-  reach it.
+- It runs on the thread that logs, synchronously and before rendering, for
+  every record that is kept, so keep it fast and thread-safe. Records removed
+  by the level threshold, sampling, or rate limiting never reach it.
 - It sees field values as logged, **before** redaction. Do not copy fields into
   metric labels without checking them.
+- A record the processor logs itself is written but does not reach the
+  processor again, so a processor that logs does not recurse.
 - An exception raised by a callback, or by the processor, is swallowed; logging
   continues.
 

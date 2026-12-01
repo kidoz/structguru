@@ -1017,7 +1017,10 @@ class Logger:
         # structlog's merge_contextvars setdefault semantics; the writer merges.
         bound = self._bound if _bound_fields is None else _bound_fields
         contextvars = _ctx.get()
-        if runtime.enrich:
+        # A record logged inside a hook skips the hooks, as one logged inside
+        # a callable sink skips callable delivery; OpenTelemetry ids are still
+        # added. Without that, a hook that logs recurses until the limit.
+        if runtime.enrich and (runtime.otel or not _runtime._in_hook()):
             fields = _runtime.merge_fields(bound, kwargs, contextvars)
             if runtime.otel:
                 add_otel_context(None, method, fields)

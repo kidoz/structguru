@@ -99,7 +99,7 @@ Other values raise `TypeError`.
 | `remove()` | Removes the sinks added through this logger and the loggers derived from it with `bind()` or `opt()`. |
 | structguru records | Delivered through the callable-sink dispatch queue (`callable_queue_maxsize`, `overflow`), one record at a time in log order, on a dispatch thread. Drained by `flush()`, reconfiguration, `shutdown()`, fork handling, and interpreter exit. |
 | Standard-library records | Each sink is also attached to the stdlib root logger and receives third-party records that reach it, unrendered. While the [stdlib bridge](integrations/stdlib.md) is installed, this direct delivery is suspended and the sinks receive those records rendered and redacted instead. |
-| Nested logging | A log call made inside a sink callback reaches the native writer but no callable or `add()` sink. |
+| Nested logging | A log call made inside a sink callback reaches the native writer but no callable or `add()` sink. A log call made inside a `metric_processor`, `sentry_processor`, or `stream_sink` hook reaches the writer without reaching any hook again. |
 | Failures | Exceptions raised by a sink, including `BaseException` subclasses, are counted in `writer_metrics()["callable_errors"]` and do not stop later deliveries. A failed write to a text stream or file sink, and a failed `close()` of such a sink during removal, are counted and reported the same way, with the exception's type. A `logging.Handler` the caller supplies keeps the standard library's own error reporting. |
 | Reconfiguration | Sinks survive `configure()` and `update()`, and are not part of `get_config()`. After `shutdown()`, they receive records again once `configure()` is called. |
 
