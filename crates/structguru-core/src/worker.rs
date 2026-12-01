@@ -170,14 +170,53 @@ impl StringSink for StdoutSink {
 
 #[cfg(unix)]
 fn write_stdout(bytes: &[u8]) -> std::io::Result<()> {
-    use std::mem::ManuallyDrop;
     use std::os::fd::FromRawFd;
 
     // SAFETY: the handle borrows fd 1 for this one write and `ManuallyDrop`
     // keeps it from ever being closed. This is how the standard library's own
     // raw stdout writes; a closed fd 1 only makes `write` fail with EBADF.
     let mut stdout = ManuallyDrop::new(unsafe { File::from_raw_fd(1) });
-    stdout.write_all(bytes)
+    let mut pending = bytes;
+    while !pending.is_empty() {
+        match stdout.write(pending) {
+            // A non-blocking fd 1 whose pipe is full reports `WouldBlock`, as
+            // when a parent or a pipe transport left the flag on. Wait for
+            // room and resume with the unwritten bytes: block mode loses
+            // nothing to a slow sink, and the line is never left torn. A
+            // stalled pipe is bounded by the flush() and close() abandonment.
+            Err(err) if err.kind() == ErrorKind::WouldBlock => wait_writable()?,
+            Err(err) if err.kind() == ErrorKind::Interrupted => continue,
+            Ok(0) => {
+                return Err(std::io::Error::new(
+                    ErrorKind::WriteZero,
+                    "stdout write wrote nothing",
+                ));
+            }
+            Ok(written) => pending = &pending[written..],
+            Err(err) => return Err(err),
+        }
+    }
+    Ok(())
+}
+
+/// Block until fd 1 can accept a write; a signal only restarts the wait.
+#[cfg(unix)]
+fn wait_writable() -> std::io::Result<()> {
+    loop {
+        let mut descriptor = libc::pollfd {
+            fd: 1,
+            events: libc::POLLOUT,
+            revents: 0,
+        };
+        // SAFETY: `poll` reads the one `pollfd` and writes only its `revents`.
+        if unsafe { libc::poll(&mut descriptor, 1, -1) } >= 0 {
+            return Ok(());
+        }
+        let error = std::io::Error::last_os_error();
+        if error.kind() != ErrorKind::Interrupted {
+            return Err(error);
+        }
+    }
 }
 
 #[cfg(not(unix))]

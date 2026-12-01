@@ -1172,3 +1172,88 @@ def test_drop_warning_on_a_full_stderr_does_not_block_the_logging_call(tmp_path:
     status = json.loads(result.read_text(encoding="utf-8"))
     assert status["dropped"] == 1
     assert status["elapsed"] < 2, status
+
+
+@pytest.mark.skipif(os.name != "posix", reason="non-blocking pipe flags are Unix-specific")
+def test_non_blocking_full_stdout_waits_for_room_instead_of_dropping(tmp_path: Path) -> None:
+    """A non-blocking fd 1 whose pipe is full must not lose records in block mode.
+
+    A parent process or a pipe transport can leave O_NONBLOCK on stdout. The
+    write then fails with EAGAIN instead of waiting; the sink used to count an
+    error and discard the record without a warning.
+    """
+    result = tmp_path / "result"
+    env = os.environ.copy()
+    env["STRUCTGURU_AUTOCONFIGURE"] = "0"
+    completed = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            textwrap.dedent(
+                """
+                import json
+                import os
+                import sys
+                import threading
+                import time
+
+                import structguru as sg
+
+                read_end, write_end = os.pipe()
+                os.dup2(write_end, 1)
+                os.close(write_end)
+                # Fill the pipe and leave fd 1 non-blocking.
+                os.set_blocking(1, False)
+                try:
+                    while True:
+                        os.write(1, b"x" * 4096)
+                except BlockingIOError:
+                    pass
+
+                lines = []
+
+                def drain():
+                    os.set_blocking(read_end, False)
+                    data = b""
+                    deadline = time.monotonic() + 5
+                    while time.monotonic() < deadline:
+                        try:
+                            data += os.read(read_end, 65536)
+                        except BlockingIOError:
+                            time.sleep(0.005)
+                        # The filler is all "x"; records start at the first brace.
+                        lines[:] = data.lstrip(b"x").splitlines()
+                        if len(lines) >= 3:
+                            return
+
+                sg.configure(target="stdout", overflow="block")
+                for index in range(3):
+                    sg.logger.info("probe {index}", index=index)
+                reader = threading.Thread(target=drain)
+                reader.start()
+                reader.join(6)
+                sg.flush()
+                metrics = sg.writer_metrics()
+                with open(sys.argv[1], "w") as status:
+                    json.dump(
+                        {
+                            "records": [json.loads(line)["message"] for line in lines],
+                            "written": metrics["written"],
+                            "sink_errors": metrics["sink_errors"],
+                        },
+                        status,
+                    )
+                """
+            ),
+            str(result),
+        ],
+        capture_output=True,
+        text=True,
+        timeout=30,
+        env=env,
+    )
+    assert completed.returncode == 0, completed.stderr
+    status = json.loads(result.read_text(encoding="utf-8"))
+    assert status["records"] == ["probe 0", "probe 1", "probe 2"]
+    assert status["written"] == 3
+    assert status["sink_errors"] == 0

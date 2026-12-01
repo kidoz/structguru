@@ -119,6 +119,9 @@ settings above, and levels are filtered by `level` and `set_level()`.
 - No structguru diagnostic waits on stderr. When stderr is a pipe nobody
   reads, warnings are dropped instead of written, so a full pipe shared with
   stdout cannot keep a logging call, `flush()`, or `shutdown()` blocked.
+- A stdout pipe that another process left in non-blocking mode is written like
+  a blocking one: when the pipe is full the writer waits for room instead of
+  dropping the record.
 - Interpreter exit calls `shutdown()` from an `atexit` handler registered when
   `structguru` is imported. Handlers registered after the import run first and
   can still log.
