@@ -276,8 +276,11 @@ def test_bridge_uninstall_cannot_reattach_removed_sink(
         assert entered.wait(2)
         remover.start()
         assert removing.wait(2)
-        # On the old implementation removal completes during the paused attach.
+        # Removal takes the same locks the paused re-attach holds, so it cannot
+        # complete meanwhile. An implementation that removed the sink here let
+        # the uninstall re-attach a sink that no longer existed.
         remover.join(0.1)
+        assert remover.is_alive()
     finally:
         release.set()
         uninstall.join(3)
@@ -887,6 +890,7 @@ def test_replace_under_concurrent_stdlib_logging(native_memory: None, clean_root
     bridge = install_stdlib_bridge(level="DEBUG")
     stop = threading.Event()
     failures: list[BaseException] = []
+    emitted: list[int] = []
 
     def emit() -> None:
         source = logging.getLogger("thirdparty.concurrent")
@@ -897,6 +901,8 @@ def test_replace_under_concurrent_stdlib_logging(native_memory: None, clean_root
                 seq += 1
         except BaseException as exc:  # noqa: BLE001 - asserted empty below
             failures.append(exc)
+        finally:
+            emitted.append(seq)
 
     worker = threading.Thread(target=emit)
     worker.start()
@@ -912,6 +918,10 @@ def test_replace_under_concurrent_stdlib_logging(native_memory: None, clean_root
 
     assert failures == []
     delivered = [json.loads(line)["message"] if line.startswith("{") else line for line in seen]
+    # The swaps ran against a thread that was logging throughout, and records
+    # did reach the sink: "never twice" is not vacuous here.
+    assert emitted and emitted[0] > 100
+    assert len(delivered) > 100
     assert len(delivered) == len(set(delivered))
 
 

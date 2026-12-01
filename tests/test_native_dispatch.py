@@ -653,7 +653,7 @@ def test_add_neither_waits_for_the_backlog_nor_replaces_the_generation() -> None
 def test_slow_sink_that_keeps_progressing_is_not_abandoned() -> None:
     """Finished deliveries count as progress while a producer waits for a slot."""
     dispatcher = CallableSinkDispatcher()
-    entered, release = threading.Event(), threading.Event()
+    entered, release, refilled = threading.Event(), threading.Event(), threading.Event()
     received: list[str] = []
 
     def slow(line: str) -> None:
@@ -661,6 +661,11 @@ def test_slow_sink_that_keeps_progressing_is_not_abandoned() -> None:
             entered.set()
             release.wait(5)
         else:
+            if line == "r1":
+                # Hold the worker right after r0 until the queue has been
+                # refilled and the producer is known to be blocked, so the
+                # test does not depend on winning a race with a batch.
+                refilled.wait(5)
             time.sleep(0.005)
         received.append(line)
 
@@ -675,15 +680,19 @@ def test_slow_sink_that_keeps_progressing_is_not_abandoned() -> None:
         for i in range(1, 65):
             dispatcher.enqueue(f"r{i}", 20, overflow="block")
         release.set()
-        # The worker now holds r1..r64 as one batch (about 0.3 s of work) and
-        # the queue refills, so the producer's slot frees only after the batch.
+        # The worker delivers r0 and then waits at r1, the first record after
+        # it. These blocking enqueues complete once it has taken r1..r64, and
+        # the queue is full again when the producer arrives.
         for i in range(65, 129):
             dispatcher.enqueue(f"r{i}", 20, overflow="block")
         producer.start()
         assert _wait_for(lambda: channel.blocked_producers == 1)
+        # The producer's slot frees only after the batch of real work.
+        refilled.set()
         assert dispatcher.flush(stall_timeout=0.15) == 0
     finally:
         release.set()
+        refilled.set()
         producer.join(5)
     assert received == [f"r{i}" for i in range(130)]
     dispatcher.disable()
@@ -726,7 +735,7 @@ def test_lifecycle_waits_for_a_stuck_sink_are_bounded(
     operation: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(_runtime, "_CALLABLE_STALL_TIMEOUT", 0.2)
-    entered, release = threading.Event(), threading.Event()
+    entered, release, finished = threading.Event(), threading.Event(), threading.Event()
     received: list[str] = []
     captured: list[str] = []
 
@@ -734,6 +743,7 @@ def test_lifecycle_waits_for_a_stuck_sink_are_bounded(
         entered.set()
         release.wait(10)
         received.append(json.loads(line)["message"])
+        finished.set()
 
     _runtime.configure(target="null")
     stuck_token = structguru.logger.add(stuck)
@@ -762,7 +772,9 @@ def test_lifecycle_waits_for_a_stuck_sink_are_bounded(
         release.set()
         closer.join(5)
     assert any("abandoned 2 callable sink delivery" in message for message in captured), captured
-    # The abandoned worker finishes its stuck call but never delivers again.
+    # The abandoned worker finishes its stuck call once released...
+    assert finished.wait(3)
+    # ...but never delivers again, even though it is running again.
     time.sleep(0.1)
     assert received == ["stuck"]
     structguru.logger.remove(stuck_token)
@@ -1247,10 +1259,28 @@ def test_fork_resets_inherited_runtime_submission_leases() -> None:
 
 
 def test_ending_submission_is_idempotent() -> None:
+    stalled: list[int] = []
+
+    def flush_view() -> None:
+        # What a flush() on another thread sees: the open leases it waits for.
+        stalled.append(_runtime._wait_for_submissions(0.05))
+
     lease = _runtime._begin_submission()
+    waiter = threading.Thread(target=flush_view)
+    waiter.start()
+    waiter.join(5)
+    assert stalled == [1]
+
     _runtime._end_submission(lease)
     _runtime._end_submission(lease)
     _runtime._end_submission(lease)
+
+    # Ending it again is harmless: a later flush has nothing to wait for.
+    stalled.clear()
+    waiter = threading.Thread(target=flush_view)
+    waiter.start()
+    waiter.join(5)
+    assert stalled == [0]
 
 
 @pytest.mark.skipif(not hasattr(os, "fork"), reason="requires POSIX fork")

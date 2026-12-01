@@ -214,12 +214,17 @@ def test_file_sink_rotates_at_max_bytes() -> None:
         assert not os.path.exists(f"{path}.4"), ".4 should not exist (backup_count=3)"
 
         # Rotation happens before the threshold-crossing record, matching
-        # logging.handlers.RotatingFileHandler.
-        with open(path) as f:
-            active = f.read()
-        with open(f"{path}.1") as f:
-            backup1 = f.read()
-        assert active or backup1, "at least one file must have content"
+        # logging.handlers.RotatingFileHandler. A record is about 120 bytes,
+        # so each file holds one, and the active file with three backups
+        # keeps the most recent ones: none lost or duplicated among them.
+        written = []
+        for suffix in ("", ".1", ".2", ".3"):
+            if os.path.exists(f"{path}{suffix}"):
+                with open(f"{path}{suffix}") as rotated:
+                    written.extend(json.loads(line)["message"] for line in rotated)
+        assert 1 <= len(written) <= 4
+        by_number = sorted(written, key=lambda message: int(message.rsplit(" ", 1)[1]))
+        assert by_number == [f"rotation test {n}" for n in range(10 - len(written), 10)]
     finally:
         for suffix in ["", ".1", ".2", ".3", ".4"]:
             p = f"{path}{suffix}"
