@@ -1581,6 +1581,10 @@ impl CallableDispatcher {
         result.set_item("callable_errors", self.inner.errors.load(Ordering::Acquire))?;
         result.set_item("callable_depth", depth)?;
         result.set_item("callable_maxsize", registry.maxsize)?;
+        result.set_item(
+            "callable_sinks",
+            registry.configured.len() + registry.runtime.len(),
+        )?;
         Ok(result)
     }
 

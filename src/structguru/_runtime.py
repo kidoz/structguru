@@ -1447,7 +1447,8 @@ def writer_metrics() -> dict[str, Any] | None:
     Callable sinks (``callable_sinks`` and ``logger.add()``) add
     ``callable_dropped`` (deliveries dropped by a full callable queue in drop
     mode), ``callable_errors`` (sink calls that raised; the first and every
-    1000th emit a warning), ``callable_depth``, and ``callable_maxsize``. The
+    1000th emit a warning), ``callable_depth``, ``callable_maxsize``, and
+    ``callable_sinks`` (how many are registered). The
     callable counters restart when configure() or a non-level update() replaces
     the configuration; adding or removing a sink keeps them.
 

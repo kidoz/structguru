@@ -4,6 +4,13 @@ All notable changes to this project are documented here. The format is based on
 [Keep a Changelog](https://keepachangelog.com/), and this project adheres to
 [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+
+- Add `callable_sinks` to `writer_metrics()`: the number of sinks registered
+  with the dispatcher, from `callable_sinks` and `logger.add()`.
+
 ## [1.7.2] - 2026-11-18
 
 ### Changed

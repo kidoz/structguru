@@ -44,6 +44,7 @@ registered.
 | `callable_errors` | `int` | Sink calls that raised, including synchronous delivery through the stdlib root relay. |
 | `callable_depth` | `int` | Deliveries currently in the dispatch queue. |
 | `callable_maxsize` | `int` | Dispatch queue capacity (`Settings.callable_queue_maxsize`). |
+| `callable_sinks` | `int` | Sinks currently registered: those from `callable_sinks` and those added with `logger.add()`. |
 
 `callable_dropped` and `callable_errors` restart when `configure()` or an
 `update()` that changes an option other than `level` replaces the
