@@ -9,6 +9,8 @@ import sys
 import tomllib
 from pathlib import Path
 
+import structguru
+
 
 def _workflow_job(workflow: str, name: str) -> str:
     match = re.search(rf"(?m)^  {re.escape(name)}:\n", workflow)
@@ -227,3 +229,58 @@ def test_license_is_included_in_the_sdist_only() -> None:
     pyproject = tomllib.loads(Path("pyproject.toml").read_text(encoding="utf-8"))
 
     assert pyproject["tool"]["maturin"]["include"] == [{"path": "LICENSE", "format": "sdist"}]
+
+
+WORKFLOWS = (".github/workflows/ci.yml", ".github/workflows/wheels.yml")
+
+
+def test_every_github_action_is_pinned_to_a_commit() -> None:
+    """A mutable tag can be re-pointed by a compromised action repository."""
+    pinned = re.compile(r"[\w.-]+/[\w.-]+(?:/[\w.-]+)?@[0-9a-f]{40}")
+    for path in WORKFLOWS:
+        workflow = Path(path).read_text(encoding="utf-8")
+        uses = re.findall(r"(?m)^\s*(?:- )?uses:\s*(\S+)", workflow)
+        assert uses, path
+        assert all(pinned.fullmatch(use) for use in uses), (path, uses)
+
+
+def test_workflows_never_run_privileged_content_against_untrusted_refs() -> None:
+    for path in WORKFLOWS:
+        workflow = Path(path).read_text(encoding="utf-8")
+        assert "pull_request_target" not in workflow, path
+        assert "workflow_run" not in workflow, path
+        assert re.search(r"(?m)^permissions:\n  contents: read\n", workflow), path
+
+
+def test_publish_permissions_are_least_privilege() -> None:
+    workflow = Path(".github/workflows/wheels.yml").read_text(encoding="utf-8")
+    publish = _job_header(workflow, "publish")
+    release = _job_header(workflow, "github-release")
+
+    # OIDC for Trusted Publishing is the only elevation the publish job needs.
+    assert "environment: pypi" in publish
+    assert re.search(r"permissions:\n      id-token: write\b", publish)
+    assert "contents: write" not in publish
+    assert "password" not in _workflow_job(workflow, "publish")
+    # Creating the GitHub Release needs the token, and not the OIDC one.
+    assert re.search(r"permissions:\n      contents: write\b", release)
+    assert "id-token" not in release
+    # Neither job runs for anything but a version tag.
+    for header in (publish, release):
+        assert "startsWith(github.ref, 'refs/tags/v')" in header
+
+
+def test_versions_agree_across_python_rust_and_the_changelog() -> None:
+    # The release-time metadata job compares these for a tag. Checking here
+    # too means a bump that misses one file fails on the pull request.
+    pyproject = tomllib.loads(Path("pyproject.toml").read_text(encoding="utf-8"))
+    cargo = tomllib.loads(Path("Cargo.toml").read_text(encoding="utf-8"))
+    version = pyproject["project"]["version"]
+
+    assert cargo["workspace"]["package"]["version"] == version
+    # Both crates take the workspace version rather than stating their own.
+    for manifest in ("core", "py"):
+        crate = tomllib.loads(Path(f"crates/structguru-{manifest}/Cargo.toml").read_text("utf-8"))
+        assert crate["package"]["version"] == {"workspace": True}, manifest
+    assert structguru.__version__ == version
+    assert f"## [{version}]" in Path("CHANGELOG.md").read_text(encoding="utf-8")
