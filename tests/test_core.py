@@ -13,6 +13,8 @@ import textwrap
 import threading
 import time
 import warnings
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from types import SimpleNamespace
@@ -29,6 +31,32 @@ from structguru.core import (
     _safe_format,
     _warn_format_failure,
 )
+
+
+@contextmanager
+def _deferred_native_removal(monkeypatch: pytest.MonkeyPatch) -> Iterator[list[Any]]:
+    """Hold back ``remove_callable_sink`` so its finalizers can be run by hand.
+
+    The stub never removes the native registration. On exit the real removal
+    runs for every token: without that, the sinks stay in the dispatcher for
+    the rest of the session and every later test delivers to them.
+    """
+    finalizers: list[Any] = []
+    tokens: list[int] = []
+    real_remove = _runtime.remove_callable_sink
+
+    def defer(token: int, *, finalizer: Any = None) -> bool:
+        assert finalizer is not None
+        finalizers.append(finalizer)
+        tokens.append(token)
+        return True
+
+    monkeypatch.setattr(_runtime, "remove_callable_sink", defer)
+    try:
+        yield finalizers
+    finally:
+        for token in tokens:
+            real_remove(token)
 
 
 @pytest.mark.parametrize(
@@ -823,12 +851,6 @@ class TestLoggerAddRemove:
     ) -> None:
         _runtime.configure(target="null")
         log = Logger()
-        finalizers: list[Any] = []
-
-        def defer(token: int, *, finalizer: Any = None) -> bool:
-            assert finalizer is not None
-            finalizers.append(finalizer)
-            return True
 
         class TrackingHandler(logging.Handler):
             close_calls = 0
@@ -840,21 +862,21 @@ class TestLoggerAddRemove:
                 self.close_calls += 1
                 super().close()
 
-        monkeypatch.setattr(_runtime, "remove_callable_sink", defer)
         handler = TrackingHandler()
-        for _ in range(3):
-            handler_id = log.add(handler)
-            log.remove(handler_id)
-        assert handler.close_calls == 0
+        with _deferred_native_removal(monkeypatch) as finalizers:
+            for _ in range(3):
+                handler_id = log.add(handler)
+                log.remove(handler_id)
+            assert handler.close_calls == 0
 
-        finalizers[0]()
-        finalizers[2]()
-        assert handler.close_calls == 0
-        finalizers[1]()
-        assert handler.close_calls == 1
-        finalizers[0]()
-        assert handler.close_calls == 1
-        assert handler not in core._handler_owners
+            finalizers[0]()
+            finalizers[2]()
+            assert handler.close_calls == 0
+            finalizers[1]()
+            assert handler.close_calls == 1
+            finalizers[0]()
+            assert handler.close_calls == 1
+            assert handler not in core._handler_owners
 
     def test_close_error_rejects_reentrant_add_and_releases_ownership(self) -> None:
         _runtime.configure(target="null")
@@ -904,12 +926,6 @@ class TestLoggerAddRemove:
     ) -> None:
         _runtime.configure(target="null")
         log = Logger()
-        finalizers: list[Any] = []
-
-        def defer(token: int, *, finalizer: Any = None) -> bool:
-            assert finalizer is not None
-            finalizers.append(finalizer)
-            return True
 
         class TrackingHandler(logging.Handler):
             close_calls = 0
@@ -921,29 +937,29 @@ class TestLoggerAddRemove:
                 self.close_calls += 1
                 super().close()
 
-        monkeypatch.setattr(_runtime, "remove_callable_sink", defer)
         handler = TrackingHandler()
-        first_id = log.add(handler)
-        first_relay = core._root_relays[handler]
-        log.remove(first_id)
-        first_relay._raw_retired = False
-        first_relay._active = 1
-        second_id = log.add(handler)
-        stale_lock = core._root_attach_lock
-        stale_lock.acquire()
+        with _deferred_native_removal(monkeypatch) as finalizers:
+            first_id = log.add(handler)
+            first_relay = core._root_relays[handler]
+            log.remove(first_id)
+            first_relay._raw_retired = False
+            first_relay._active = 1
+            second_id = log.add(handler)
+            stale_lock = core._root_attach_lock
+            stale_lock.acquire()
 
-        core._after_fork()
+            core._after_fork()
 
-        assert core._root_attach_lock is not stale_lock
-        assert not core._root_attach_lock.locked()
-        assert first_relay._active == 0
-        assert first_relay._raw_retired
-        finalizers[0]()
-        assert handler.close_calls == 0
-        log.remove(second_id)
-        finalizers[1]()
-        assert handler.close_calls == 1
-        assert handler not in core._handler_owners
+            assert core._root_attach_lock is not stale_lock
+            assert not core._root_attach_lock.locked()
+            assert first_relay._active == 0
+            assert first_relay._raw_retired
+            finalizers[0]()
+            assert handler.close_calls == 0
+            log.remove(second_id)
+            finalizers[1]()
+            assert handler.close_calls == 1
+            assert handler not in core._handler_owners
 
     @pytest.mark.skipif(os.name != "posix", reason="Unix permission bits only")
     def test_path_sink_is_created_owner_only(self, tmp_path: Path) -> None:

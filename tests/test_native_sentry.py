@@ -158,9 +158,11 @@ def test_sentry_hook_with_real_sentry_processor() -> None:
 
 
 def test_non_callable_sentry_processor_raises() -> None:
+    active = _runtime.current_runtime()
     with pytest.raises(TypeError, match="sentry_processor"):
         _runtime.configure(sentry_processor="not callable")  # type: ignore[arg-type]
-    assert not _runtime.is_native_enabled()
+    # Invalid settings leave the active runtime untouched, whatever it is.
+    assert _runtime.current_runtime() is active
 
 
 def test_sentry_hook_injects_redaction_marker_when_redaction_configured() -> None:

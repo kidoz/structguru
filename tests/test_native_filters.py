@@ -346,6 +346,9 @@ def test_unsupported_pattern_raises_at_setup(pattern: str) -> None:
     regex engine guarantees linear-time matching and does not support them,
     and redaction that silently differs from the configuration is worse than
     an error. The message includes rewrite guidance."""
+    # Invalid settings leave the active runtime untouched, whatever it is:
+    # the import-time configuration, an earlier test's, or none.
+    active = _runtime.current_runtime()
     with pytest.raises(ValueError, match="unsupported sensitive_patterns regex"):
         _runtime.configure(
             service="svc",
@@ -353,10 +356,11 @@ def test_unsupported_pattern_raises_at_setup(pattern: str) -> None:
             level="DEBUG",
             sensitive_patterns=[pattern],
         )
-    assert not _runtime.is_native_enabled()
+    assert _runtime.current_runtime() is active
 
 
 def test_unsupported_pattern_error_mentions_backtracking_opt_in() -> None:
+    active = _runtime.current_runtime()
     with pytest.raises(ValueError, match="allow_backtracking_patterns=True"):
         _runtime.configure(
             service="svc",
@@ -364,7 +368,7 @@ def test_unsupported_pattern_error_mentions_backtracking_opt_in() -> None:
             level="DEBUG",
             sensitive_patterns=[r"(?<=foo)bar"],
         )
-    assert not _runtime.is_native_enabled()
+    assert _runtime.current_runtime() is active
 
 
 @pytest.mark.parametrize(
@@ -455,6 +459,7 @@ def test_backtracking_limit_redacts_every_rendered_string(format: str) -> None:
 
 
 def test_invalid_pattern_raises_even_with_backtracking_opt_in() -> None:
+    active = _runtime.current_runtime()
     with pytest.raises(ValueError, match="invalid sensitive_patterns regex"):
         _runtime.configure(
             service="svc",
@@ -463,12 +468,13 @@ def test_invalid_pattern_raises_even_with_backtracking_opt_in() -> None:
             sensitive_patterns=[r"(unclosed"],
             allow_backtracking_patterns=True,
         )
-    assert not _runtime.is_native_enabled()
+    assert _runtime.current_runtime() is active
 
 
 def test_huge_rate_limit_period_raises_not_crashes() -> None:
     # A finite-but-enormous period overflows Rust's Duration; it must surface as
     # a ValueError, not an uncatchable panic at configure()/import time.
+    active = _runtime.current_runtime()
     with pytest.raises(ValueError, match="rate_limit_period"):
         _runtime.configure(
             service="svc",
@@ -477,7 +483,7 @@ def test_huge_rate_limit_period_raises_not_crashes() -> None:
             rate_limit_max=5,
             rate_limit_period=1e300,
         )
-    assert not _runtime.is_native_enabled()
+    assert _runtime.current_runtime() is active
 
 
 # -- sampling ---------------------------------------------------------------
@@ -519,10 +525,11 @@ def test_sampler_rate_half_is_statistically_bounded() -> None:
 
 
 def test_invalid_sample_rate_raises() -> None:
+    active = _runtime.current_runtime()
     for bad in (1.5, -0.1, float("nan")):
         with pytest.raises(ValueError, match="sample_rate"):
             _runtime.configure(sample_rate=bad)
-    assert not _runtime.is_native_enabled()
+    assert _runtime.current_runtime() is active
 
 
 # -- rate limiting ----------------------------------------------------------
@@ -579,11 +586,12 @@ def test_rate_limit_window_expires() -> None:
 
 
 def test_invalid_rate_limit_raises() -> None:
+    active = _runtime.current_runtime()
     with pytest.raises(ValueError, match="rate_limit_max"):
         _runtime.configure(rate_limit_max=0)
     with pytest.raises(ValueError, match="rate_limit_period"):
         _runtime.configure(rate_limit_max=5, rate_limit_period=0.0)
-    assert not _runtime.is_native_enabled()
+    assert _runtime.current_runtime() is active
 
 
 # -- combined ---------------------------------------------------------------

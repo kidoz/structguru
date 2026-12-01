@@ -760,9 +760,11 @@ def test_invalid_structured_exception_limits_raise(kwargs: dict[str, int]) -> No
 
 
 def test_non_callable_sink_raises() -> None:
+    active = _runtime.current_runtime()
     with pytest.raises(TypeError, match="callable_sinks"):
         _runtime.configure(callable_sinks=["not callable"])  # type: ignore[list-item]
-    assert not _runtime.is_native_enabled()
+    # Invalid settings leave the active runtime untouched, whatever it is.
+    assert _runtime.current_runtime() is active
 
 
 # -- console renderer -------------------------------------------------------

@@ -625,6 +625,9 @@ def test_install_returns_removable_handler(clean_root: None) -> None:
 
 
 def test_suppress_loggers_sets_level() -> None:
+    # The shared fixture returns named loggers to their defaults, so the
+    # assertion below cannot be satisfied by an earlier test's leftovers.
+    assert logging.getLogger("noisy_a").level == logging.NOTSET
     suppress_loggers("noisy_a", "noisy_b", level="ERROR")
     assert logging.getLogger("noisy_a").level == logging.ERROR
     assert logging.getLogger("noisy_b").level == logging.ERROR
@@ -949,6 +952,8 @@ def test_install_from_env_applies_all_options(clean_root: None) -> None:
     root.addHandler(sentinel)
     existing = logging.getLogger("structguru_test_env_existing")
     existing.disabled = False
+    suppressed = ("env_noisy_a", "env_noisy_b")
+    assert all(logging.getLogger(name).level == logging.NOTSET for name in suppressed)
 
     bridge = install_stdlib_bridge_from_env(
         {
@@ -956,7 +961,7 @@ def test_install_from_env_applies_all_options(clean_root: None) -> None:
             "STRUCTGURU_STDLIB_LEVEL": "DEBUG",
             "STRUCTGURU_STDLIB_CLEAR_HANDLERS": "false",
             "STRUCTGURU_STDLIB_DISABLE_EXISTING_LOGGERS": "true",
-            "STRUCTGURU_STDLIB_SUPPRESS_LOGGERS": " noisy_a, noisy_b ",
+            "STRUCTGURU_STDLIB_SUPPRESS_LOGGERS": " env_noisy_a, env_noisy_b ",
             "STRUCTGURU_STDLIB_SUPPRESS_LEVEL": "ERROR",
         }
     )
@@ -965,8 +970,7 @@ def test_install_from_env_applies_all_options(clean_root: None) -> None:
         assert bridge.level == logging.DEBUG
         assert root.level == logging.DEBUG
         assert existing.disabled
-        assert logging.getLogger("noisy_a").level == logging.ERROR
-        assert logging.getLogger("noisy_b").level == logging.ERROR
+        assert all(logging.getLogger(name).level == logging.ERROR for name in suppressed)
     finally:
         uninstall_stdlib_bridge(bridge)
 
