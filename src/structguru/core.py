@@ -177,9 +177,24 @@ _OBJECT_STR: object = object.__str__
 _OBJECT_FORMAT: object = object.__format__
 
 # (placeholder roots consumed from kwargs, lower-cased names on every path,
-#  whether a name is a default sensitive key, whether a placeholder reaches
-#  into an argument by attribute or index)
+#  whether a name is a default sensitive key, whether a path or format spec
+#  requires the guarded formatter)
 _Template: TypeAlias = tuple[frozenset[str], frozenset[str], bool, bool]
+
+
+def _oversized_format_spec(spec: str) -> bool:
+    """Check a literal or expanded format spec for oversized dimensions."""
+    match = _FORMAT_SPEC_SIZES.match(spec)
+    if match is None:
+        return False
+    for digits in match.groups(default=""):
+        # Stop before converting a long run of digits into a large integer.
+        size = 0
+        for digit in digits:
+            size = size * 10 + int(digit)
+            if size > _MAX_FORMAT_SIZE:
+                return True
+    return False
 
 
 def _python_field_path(field_name: str) -> tuple[str, list[str]]:
@@ -199,7 +214,7 @@ _field_path = cast(
     functools.partial(_template_native._template_field_path, _python_field_path),
 )
 # Preserve CPython brace grammar and Unicode behavior while collecting names
-# natively. The existing bounded LRU remains the only template cache.
+# and classifying specs in one pass. The bounded LRU caches both results.
 _parse_template = cast(
     "Callable[[str], _Template | Exception]",
     functools.partial(
@@ -207,6 +222,7 @@ _parse_template = cast(
         _FORMATTER.parse,
         _python_field_path,
         DEFAULT_SENSITIVE_KEYS,
+        _oversized_format_spec,
     ),
 )
 
@@ -312,6 +328,10 @@ class _RedactingFormatter(string.Formatter):
                 yield literal, field_name, spec, conversion
 
     def get_field(self, field_name: str, args: Sequence[Any], kwargs: Mapping[str, Any]) -> Any:
+        if field_name.isascii() and field_name.isidentifier():
+            if field_name.lower() in self._sensitive:
+                return _REDACTED, field_name
+            return kwargs[field_name], field_name
         root, path = _field_path(field_name)
         if any(name.lower() in self._sensitive for name in (root, *path)):
             return _REDACTED, root
@@ -342,16 +362,10 @@ class _RedactingFormatter(string.Formatter):
         return super().convert_field(value, conversion)
 
     def format_field(self, value: Any, format_spec: str) -> str:
-        # Formatter expands nested fields before calling format_field. Keep
-        # the accumulator bounded even for a very long run of decimal digits.
-        if format_spec and (match := _FORMAT_SPEC_SIZES.match(format_spec)) is not None:
-            for digits in match.groups(default=""):
-                size = 0
-                for digit in digits:
-                    size = size * 10 + int(digit)
-                    if size > _MAX_FORMAT_SIZE:
-                        msg = f"log format width and precision are limited to {_MAX_FORMAT_SIZE}"
-                        raise _UnsafeTemplateError(msg)
+        # Formatter expands nested fields before calling format_field.
+        if format_spec and _oversized_format_spec(format_spec):
+            msg = f"log format width and precision are limited to {_MAX_FORMAT_SIZE}"
+            raise _UnsafeTemplateError(msg)
         return format(value, format_spec)
 
 
@@ -405,23 +419,19 @@ def _safe_format(
         _warn_format_failure(_template_key(msg), type(template).__name__)
         return msg, _NO_KEYS
 
-    consumed, names, names_default_key, has_path = template
+    consumed, names, names_default_key, requires_guard = template
     try:
         redact = names_default_key if keys is None else not names.isdisjoint(sensitive)
-        # A spec requires a colon. Route potential specs and paths through
-        # the guarded formatter independently of the configured sensitive keys.
+        # Paths and specs that need runtime checks use the guarded formatter
+        # independently of the configured sensitive keys.
         # Container keys can be escaped or aliased in repr. Choose the structural
         # formatter before rendering any argument, using only its type and path.
-        if (
-            has_path
-            or ":" in msg
-            or (
-                sensitive
-                and (
-                    redact
-                    or any(type(value) not in _SCALAR_TYPES for value in args)
-                    or any(type(kwargs.get(name)) not in _SCALAR_TYPES for name in consumed)
-                )
+        if requires_guard or (
+            sensitive
+            and (
+                redact
+                or any(type(value) not in _SCALAR_TYPES for value in args)
+                or any(type(kwargs.get(name)) not in _SCALAR_TYPES for name in consumed)
             )
         ):
             return _RedactingFormatter(sensitive).vformat(msg, args, kwargs), consumed

@@ -94,12 +94,13 @@ fn analyze<'py>(
     parser: &Bound<'py, PyAny>,
     fallback: &Bound<'py, PyAny>,
     default_keys: &Bound<'py, PyAny>,
+    oversized_spec: &Bound<'py, PyAny>,
     message: &Bound<'py, PyString>,
 ) -> PyResult<TemplateInfo<'py>> {
     let py = message.py();
     let mut consumed = PyFrozenSetBuilder::new(py)?;
     let mut names = PyFrozenSetBuilder::new(py)?;
-    let mut has_path = false;
+    let mut requires_guard = false;
     let mut pending = vec![message.clone()];
     while let Some(current) = pending.pop() {
         for parsed in parser.call1((current,))?.try_iter()? {
@@ -115,14 +116,23 @@ fn analyze<'py>(
                 consumed.add(root)?;
             }
             if !path.is_empty() {
-                has_path = true;
+                requires_guard = true;
                 for part in path {
                     names.add(lowercase(&part)?)?;
                 }
             }
             let spec = parsed.get_item(2)?;
-            if spec.is_truthy()? && spec.contains("{")? {
+            if !spec.is_truthy()? {
+                continue;
+            }
+            if spec.contains("{")? {
+                requires_guard = true;
                 pending.push(spec.cast_into::<PyString>()?);
+            } else if !requires_guard {
+                // Escaped braces also need expansion. Literal specs can
+                // share the runtime size check during this parse.
+                requires_guard =
+                    spec.contains("}")? || oversized_spec.call1((spec,))?.is_truthy()?;
             }
         }
     }
@@ -130,7 +140,7 @@ fn analyze<'py>(
     let default_key = !default_keys
         .call_method1(pyo3::intern!(py, "isdisjoint"), (&names,))?
         .extract::<bool>()?;
-    Ok((consumed.finalize(), names, default_key, has_path))
+    Ok((consumed.finalize(), names, default_key, requires_guard))
 }
 
 #[pyfunction]
@@ -148,9 +158,10 @@ pub(crate) fn _analyze_template<'py>(
     parser: &Bound<'py, PyAny>,
     fallback: &Bound<'py, PyAny>,
     default_keys: &Bound<'py, PyAny>,
+    oversized_spec: &Bound<'py, PyAny>,
     message: &Bound<'py, PyString>,
 ) -> PyResult<Bound<'py, PyAny>> {
-    match analyze(parser, fallback, default_keys, message) {
+    match analyze(parser, fallback, default_keys, oversized_spec, message) {
         Ok(info) => Ok(info.into_pyobject(message.py())?.into_any()),
         Err(error) if error.is_instance_of::<PyException>(message.py()) => {
             Ok(error.value(message.py()).clone().into_any())

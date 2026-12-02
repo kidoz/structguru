@@ -51,6 +51,23 @@ def test_native_analysis_keeps_nested_specs_and_unicode_digit_rules() -> None:
     )
 
 
+@pytest.mark.parametrize(
+    ("message", "requires_guard"),
+    [
+        ("value: {x!s}", False),
+        ("{x:9>1024.1024s}", False),
+        ("{x:9>1025}", True),
+        ("{x:.1025f}", True),
+        ("{x:{width}}", True),
+        ("{x:{{}}}", True),
+    ],
+)
+def test_native_analysis_classifies_format_specs(message: str, requires_guard: bool) -> None:
+    result = core._parse_template(message)
+    assert isinstance(result, tuple)
+    assert result[-1] is requires_guard
+
+
 @pytest.mark.parametrize("message", ["{", "}", "{x!}", "{x:{width}"])
 def test_native_analysis_returns_parse_errors(message: str) -> None:
     result = core._parse_template(message)
@@ -66,12 +83,18 @@ def test_native_analysis_does_not_cache_control_flow_exceptions(
 
     with pytest.raises(error):
         core._template_native._analyze_template(
-            interrupted_parser, core._python_field_path, core.DEFAULT_SENSITIVE_KEYS, "ignored"
+            interrupted_parser,
+            core._python_field_path,
+            core.DEFAULT_SENSITIVE_KEYS,
+            core._oversized_format_spec,
+            "ignored",
         )
 
 
-@pytest.mark.parametrize("message", ["{data.Password}", "{data[APIKEY]}", "{\udcff.password}"])
-def test_native_analysis_redacts_sensitive_paths_before_lookup(message: str) -> None:
+@pytest.mark.parametrize(
+    "message", ["{data.Password}", "{data[APIKEY]}", "{\udcff.password}", "{PASSWORD:>10}"]
+)
+def test_native_analysis_redacts_sensitive_fields_before_lookup(message: str) -> None:
     class Unreadable:
         def __getattr__(self, _name: str) -> Any:
             pytest.fail("sensitive attributes must not be read")
@@ -79,8 +102,27 @@ def test_native_analysis_redacts_sensitive_paths_before_lookup(message: str) -> 
         def __getitem__(self, _key: object) -> Any:
             pytest.fail("sensitive items must not be read")
 
-    result = core._safe_format(message, (), {"data": Unreadable(), "\udcff": Unreadable()})
+        def __str__(self) -> str:
+            pytest.fail("sensitive values must not be formatted")
+
+    unreadable = Unreadable()
+    result = core._safe_format(
+        message, (), {"data": unreadable, "\udcff": unreadable, "PASSWORD": unreadable}
+    )
     assert result[0] == "[REDACTED]"
+
+
+@pytest.mark.parametrize(
+    ("message", "expected"), [("value: {x!s}", "value: 1.25"), ("{x:.1f}", "1.2")]
+)
+def test_literal_specs_and_colons_skip_guarded_formatter(
+    monkeypatch: pytest.MonkeyPatch, message: str, expected: str
+) -> None:
+    def fail_formatter(_sensitive: frozenset[str]) -> Any:
+        pytest.fail("this template can use str.format")
+
+    monkeypatch.setattr(core, "_RedactingFormatter", fail_formatter)
+    assert core._safe_format(message, (), {"x": 1.25}) == (expected, {"x"})
 
 
 def test_native_analysis_preserves_the_bounded_python_cache() -> None:

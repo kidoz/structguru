@@ -3,6 +3,13 @@
 All notable changes to this project are documented here. The format is based on
 Keep a Changelog, and this project adheres to Semantic Versioning.
 
+## [Unreleased]
+
+### Changed
+
+- Validate literal format specs in the template cache and reduce lookup
+  overhead when formatting nested specs.
+
 ## [1.8.1] - 2026-12-02
 
 ### Security
