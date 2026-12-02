@@ -9,6 +9,8 @@ Keep a Changelog, and this project adheres to Semantic Versioning.
 
 - Block private attribute and index traversal in log message templates and
   cap format width and precision at 1,024, including nested specs.
+- Apply configured redaction patterns to full SQLAlchemy statements before
+  cutting opted-in query previews.
 
 ## [1.8.0] - 2026-12-02
 

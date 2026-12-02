@@ -9,6 +9,8 @@ from unittest.mock import MagicMock, patch
 
 from conftest import configure
 
+from structguru import update
+
 
 class TestSetupQueryLogging:
     def test_registers_event_listeners(self) -> None:
@@ -184,3 +186,27 @@ def test_include_query_opts_in_and_truncates_statement_at_500_characters() -> No
     [record] = [json.loads(line) for line in buf.getvalue().splitlines()]
     assert record["query"] == statement[:500]
     assert len(record["query"]) == 500
+
+
+def test_query_patterns_see_past_the_preview_boundary() -> None:
+    sqlalchemy = __import__("pytest").importorskip("sqlalchemy")
+    from structguru.integrations.sqlalchemy import setup_query_logging
+
+    prefix = "SELECT '" + "é" * 482
+    statement = prefix + "PRIVATE-DEMO' /* discarded tail */"
+    buf = io.StringIO()
+    configure(service="test", stream=buf)
+    update(sensitive_patterns=["PRIVATE-DEMO'"])
+    engine = sqlalchemy.create_engine("sqlite:///:memory:")
+    try:
+        setup_query_logging(engine, slow_threshold_ms=0, include_query=True)
+        with engine.connect() as connection:
+            connection.execute(sqlalchemy.text(statement))
+    finally:
+        engine.dispose()
+
+    [record] = [json.loads(line) for line in buf.getvalue().splitlines()]
+    assert record["query"] == prefix + "[REDACTED]"
+    assert len(record["query"]) == 500
+    assert record["message"] == "Slow query"
+    assert "PRIVATE" not in buf.getvalue()

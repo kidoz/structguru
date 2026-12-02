@@ -15,7 +15,12 @@ from __future__ import annotations
 import time
 from typing import Any
 
+from structguru import _runtime
+from structguru._levels import METHOD_LEVELS
 from structguru.core import Logger
+from structguru.integrations._util import REDACTED
+
+_QUERY_PREVIEW_LENGTH = 500
 
 
 def setup_query_logging(
@@ -39,9 +44,9 @@ def setup_query_logging(
         If ``True``, also log queries under the threshold, at ``DEBUG`` as
         ``Query executed`` (``slow=False``). Slow queries keep their warning.
     include_query:
-        If ``True``, include the first 500 characters of the SQL statement in
-        the ``query`` field. By default the field is ``"<omitted>"`` so SQL text
-        and embedded literals do not reach logs unless explicitly requested.
+        If ``True``, include a 500-character preview of the SQL statement in
+        the ``query`` field. Configured redaction patterns see the full statement
+        before the preview is cut. By default the field is ``"<omitted>"``.
     logger_name:
         Name for the structguru logger.
     """
@@ -83,14 +88,30 @@ def setup_query_logging(
         duration_ms = (time.perf_counter() - start_time) * 1000
 
         is_slow = duration_ms >= slow_threshold_ms
-        if log_all or is_slow:
-            log_method = log.warning if is_slow else log.debug
-            log_method(
-                "Slow query" if is_slow else "Query executed",
-                query=statement[:500] if include_query else "<omitted>",
-                duration_ms=round(duration_ms, 2),
-                slow=is_slow,
-            )
+        if not (log_all or is_slow):
+            return
+        method = "warning" if is_slow else "debug"
+        runtime = _runtime.current_runtime()
+        if runtime is None or METHOD_LEVELS[method] < runtime.level_threshold:
+            return
+
+        query = "<omitted>"
+        if include_query:
+            if len(statement) > _QUERY_PREVIEW_LENGTH and runtime.config.pattern_count:
+                # The renderer would otherwise see only the cut prefix and miss
+                # a match that needs characters on both sides of the cut.
+                try:
+                    statement = runtime.config.redact_patterns(statement)
+                except UnicodeError:
+                    statement = REDACTED
+            query = statement[:_QUERY_PREVIEW_LENGTH]
+        log._log(
+            method,
+            "Slow query" if is_slow else "Query executed",
+            (),
+            {"query": query, "duration_ms": round(duration_ms, 2), "slow": is_slow},
+            _runtime_state=runtime,
+        )
 
     @event.listens_for(engine, "handle_error")
     def _on_error(ctx: Any) -> None:

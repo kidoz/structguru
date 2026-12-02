@@ -26,8 +26,10 @@ is logged at `WARNING`:
 ```
 
 By default, `query` is `"<omitted>"` so SQL text and embedded literals stay out
-of logs. Pass `include_query=True` to record the first 500 characters of the
-statement. Query parameters are never logged by this integration.
+of logs. Pass `include_query=True` to prepare a preview of up to 500 characters.
+Configured redaction patterns see the full statement before the preview is cut.
+The preview then goes through normal record redaction. Query parameters are
+never logged by this integration.
 
 Records logged during a request carry the request's context fields, like any
 other record.
