@@ -917,6 +917,7 @@ def test_replace_under_concurrent_stdlib_logging(native_memory: None, clean_root
     log.add(seen.append)
     bridge = install_stdlib_bridge(level="DEBUG")
     stop = threading.Event()
+    ready = threading.Event()
     failures: list[BaseException] = []
     emitted: list[int] = []
 
@@ -927,6 +928,8 @@ def test_replace_under_concurrent_stdlib_logging(native_memory: None, clean_root
             while not stop.is_set() and seq < 20000:
                 source.info("seq=%d", seq)
                 seq += 1
+                if seq >= 100:
+                    ready.set()
         except BaseException as exc:  # noqa: BLE001 - asserted empty below
             failures.append(exc)
         finally:
@@ -935,6 +938,9 @@ def test_replace_under_concurrent_stdlib_logging(native_memory: None, clean_root
     worker = threading.Thread(target=emit)
     worker.start()
     try:
+        # Swaps must run against a thread that is already logging, not wait for
+        # a throughput threshold after the fact.
+        assert ready.wait(10), "worker did not emit 100 records"
         for _ in range(25):
             bridge = install_stdlib_bridge(level="DEBUG", replace=True)
     finally:
@@ -948,8 +954,8 @@ def test_replace_under_concurrent_stdlib_logging(native_memory: None, clean_root
     delivered = [json.loads(line)["message"] if line.startswith("{") else line for line in seen]
     # The swaps ran against a thread that was logging throughout, and records
     # did reach the sink: "never twice" is not vacuous here.
-    assert emitted and emitted[0] > 100
-    assert len(delivered) > 100
+    assert emitted and emitted[0] >= 100
+    assert delivered
     assert len(delivered) == len(set(delivered))
 
 
