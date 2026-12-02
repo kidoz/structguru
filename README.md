@@ -173,6 +173,11 @@ so `message=` and `self=` are ordinary fields. A template that fails to format, 
 message whose `str()` raises, is logged raw or as a placeholder with a one-shot
 `UserWarning`; logging calls do not raise for their arguments.
 
+Use a trusted template and pass untrusted text as a value, for example
+`logger.info("Search: {text}", text=search_text)`. Private attribute and index
+names (starting with `_`) are blocked, and format width and precision are
+limited to 1,024, including when a nested field supplies them.
+
 ### Bound context
 
 ```python

@@ -1714,6 +1714,58 @@ def test_long_templates_are_not_cached() -> None:
 
 
 class TestBraceEdgeCases:
+    @pytest.mark.parametrize("sensitive_keys", [None, []])
+    @pytest.mark.parametrize("template", ["{value._private}", "{value[_private]}"])
+    def test_private_paths_are_blocked_before_lookup(
+        self, sensitive_keys: list[str] | None, template: str
+    ) -> None:
+        class Probe:
+            @property
+            def _private(self) -> str:
+                pytest.fail("the formatter read a blocked attribute")
+
+            def __getitem__(self, _name: str) -> str:
+                pytest.fail("the formatter read a blocked item")
+
+        _runtime.configure(target="memory", sensitive_keys=sensitive_keys)
+        log = Logger()
+        with pytest.warns(UserWarning, match="using the unformatted template") as caught:
+            log.info(template, value=Probe(), status="kept")
+            log.info(template, value={"_private": "DEMO-VALUE"}, status="kept")
+
+        assert len(caught) == 1
+        records = _memory_records()
+        assert len(records) == 2
+        for record in records:
+            assert record["message"] == template
+            assert record["status"] == "kept"
+            assert "value" not in record
+
+    @pytest.mark.parametrize(
+        ("template", "kwargs"),
+        [
+            ("{value:9>1025}", {"value": "x"}),
+            ("{value:.1025f}", {"value": 1.0}),
+            ("{value:{spec}}", {"value": 1.0, "spec": ">1025"}),
+            ("{value:.{precision}f}", {"value": 1.0, "precision": 1025}),
+        ],
+    )
+    def test_oversized_format_specs_fall_back(self, template: str, kwargs: dict[str, Any]) -> None:
+        _runtime.configure(target="memory", sensitive_keys=[])
+        with pytest.warns(UserWarning, match="using the unformatted template"):
+            Logger().info(template, **kwargs)
+        [record] = _memory_records()
+        assert record["message"] == template
+        assert record.keys().isdisjoint(kwargs)
+
+    def test_format_size_boundary_preserves_public_paths_and_digit_fill(self) -> None:
+        _runtime.configure(target="memory", sensitive_keys=[])
+        Logger().info(
+            "{user.name:9>1024} {items[0]:.3f}", user=SimpleNamespace(name="x"), items=[1.0]
+        )
+        [record] = _memory_records()
+        assert record["message"] == ("9" * 1023) + "x 1.000"
+
     def test_nested_format_spec_fields_are_consumed(self) -> None:
         assert _safe_format("{x:{width}}", (), {"x": 1, "width": 5}) == (
             "    1",

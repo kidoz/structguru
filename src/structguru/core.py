@@ -164,6 +164,12 @@ _MAX_CACHED_TEMPLATE = 512
 _REDACTED = "[REDACTED]"
 _FORMATTER = string.Formatter()
 _FIELD_PART = re.compile(r"\.([^.\[]*)|\[([^\]]*)\]")
+_MAX_FORMAT_SIZE = 1024
+# Read the width and precision prefixes of Python's mini-language. An
+# alignment fill can itself be a digit, so skip it before reading the size.
+_FORMAT_SPEC_SIZES = re.compile(
+    r"(?:.[<>=^]|[<>=^])?[-+ ]?z?#?0?(\d*)[_,]?(?:\.(\d*))?", re.DOTALL
+)
 
 # Argument types formatted as themselves: never containers to redact.
 _SCALAR_TYPES = frozenset({str, int, float, bool, type(None)})
@@ -264,6 +270,10 @@ def _sensitive_names(keys: Sequence[str]) -> frozenset[str]:
     return names
 
 
+class _UnsafeTemplateError(ValueError):
+    """A template requests private traversal or exceeds a formatting limit."""
+
+
 class _RedactingFormatter(string.Formatter):
     """``str.format`` rendering any placeholder that names a sensitive key redacted.
 
@@ -305,15 +315,22 @@ class _RedactingFormatter(string.Formatter):
         root, path = _field_path(field_name)
         if any(name.lower() in self._sensitive for name in (root, *path)):
             return _REDACTED, root
+        if any(name.startswith("_") for name in path):
+            msg = "private attributes and indices are blocked in log templates"
+            raise _UnsafeTemplateError(msg)
         return super().get_field(field_name, args, kwargs)
 
     def convert_field(self, value: Any, conversion: str | None) -> Any:
         cls = type(value)
-        if cls not in _SCALAR_TYPES and (
-            conversion in ("r", "a")
-            or (
-                getattr(cls, "__str__", None) is _OBJECT_STR
-                and (conversion == "s" or getattr(cls, "__format__", None) is _OBJECT_FORMAT)
+        if (
+            self._sensitive
+            and cls not in _SCALAR_TYPES
+            and (
+                conversion in ("r", "a")
+                or (
+                    getattr(cls, "__str__", None) is _OBJECT_STR
+                    and (conversion == "s" or getattr(cls, "__format__", None) is _OBJECT_FORMAT)
+                )
             )
         ):
             rendered = _redacted_message_repr(value, self._sensitive)
@@ -323,6 +340,19 @@ class _RedactingFormatter(string.Formatter):
                     return rendered.encode("ascii", "backslashreplace").decode("ascii")
                 return rendered
         return super().convert_field(value, conversion)
+
+    def format_field(self, value: Any, format_spec: str) -> str:
+        # Formatter expands nested fields before calling format_field. Keep
+        # the accumulator bounded even for a very long run of decimal digits.
+        if format_spec and (match := _FORMAT_SPEC_SIZES.match(format_spec)) is not None:
+            for digits in match.groups(default=""):
+                size = 0
+                for digit in digits:
+                    size = size * 10 + int(digit)
+                    if size > _MAX_FORMAT_SIZE:
+                        msg = f"log format width and precision are limited to {_MAX_FORMAT_SIZE}"
+                        raise _UnsafeTemplateError(msg)
+        return format(value, format_spec)
 
 
 def _safe_format(
@@ -341,7 +371,8 @@ def _safe_format(
     loguru. A placeholder naming a sensitive key of *runtime* (the defaults
     without one) is interpolated as ``[REDACTED]``, and so is a value under
     such a key inside a container a placeholder interpolates, or reaches by
-    attribute or index. Any formatting failure falls back to the raw
+    attribute or index. Private path segments and oversized format specs are
+    blocked. Any formatting failure falls back to the raw
     template, and a message whose ``str()`` fails to a placeholder, each with
     a one-shot ``UserWarning``; logging never raises for its arguments.
     """
@@ -377,16 +408,29 @@ def _safe_format(
     consumed, names, names_default_key, has_path = template
     try:
         redact = names_default_key if keys is None else not names.isdisjoint(sensitive)
+        # A spec requires a colon. Route potential specs and paths through
+        # the guarded formatter independently of the configured sensitive keys.
         # Container keys can be escaped or aliased in repr. Choose the structural
         # formatter before rendering any argument, using only its type and path.
-        if sensitive and (
-            redact
-            or has_path
-            or any(type(value) not in _SCALAR_TYPES for value in args)
-            or any(type(kwargs.get(name)) not in _SCALAR_TYPES for name in consumed)
+        if (
+            has_path
+            or ":" in msg
+            or (
+                sensitive
+                and (
+                    redact
+                    or any(type(value) not in _SCALAR_TYPES for value in args)
+                    or any(type(kwargs.get(name)) not in _SCALAR_TYPES for name in consumed)
+                )
+            )
         ):
             return _RedactingFormatter(sensitive).vformat(msg, args, kwargs), consumed
         return msg.format(*args, **kwargs), consumed
+    except _UnsafeTemplateError as exc:
+        _warn_format_failure(_template_key(msg), type(exc).__name__)
+        # Keep template inputs out of the structured fields even when a
+        # safety check stopped interpolation.
+        return msg, consumed
     except Exception as exc:  # noqa: BLE001 - user __format__/__str__ may raise anything
         # Template/arg mismatch or a failing argument conversion from user
         # code (missing key, bad attribute, raising __format__, etc.).
@@ -870,6 +914,7 @@ class Logger:
         format string are dropped, and the rest become structured fields. A
         placeholder naming a sensitive key is interpolated as ``[REDACTED]``.
         *message* is positional-only, so ``message=`` and ``self=`` are fields.
+        Use a trusted template and pass dynamic text as an argument.
         Formatting failures log the raw template with a one-shot warning.
         """
         self._log("debug", message, args, kwargs)
@@ -925,10 +970,11 @@ class Logger:
         created: float | None = None,
         *,
         _bound_fields: dict[str, Any] | None = None,
+        _runtime_state: _runtime._RuntimeState | None = None,
     ) -> None:
         """Submit one record natively, falling back to Python capture and hooks."""
         # One coherent snapshot follows the record through every processing stage.
-        runtime = _runtime.current_runtime()
+        runtime = _runtime_state if _runtime_state is not None else _runtime.current_runtime()
         if runtime is None:
             return
         outcome = None

@@ -210,6 +210,14 @@ them. The warnings that structguru issues when a template fails to format
 include neither the template nor the calling source line, because warnings
 bypass the renderer.
 
+Use a trusted message template and pass untrusted text as a value, for example
+`logger.info("Search: {text}", text=search_text)`. Public attribute and index
+lookups can run application code. The formatter blocks path segments starting
+with `_` and limits width and precision to 1,024 after expanding nested
+format specs. These checks also apply when `sensitive_keys` is empty. A blocked
+template is logged unformatted with a one-shot warning, and its placeholder
+arguments are omitted from the structured fields.
+
 ## Exception locals
 
 With `structured_exceptions=True` and `exception_include_locals=True`, each

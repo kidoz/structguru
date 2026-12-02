@@ -30,6 +30,10 @@ not redacted unless it is listed, `metric_processor` receives fields before
 redaction, and `capture_raw_exceptions=True` opts out of redaction for Sentry.
 Ordinary bugs are regular issues.
 
+Use trusted brace-format templates. Pass untrusted text as a value, for
+example `logger.info("Search: {text}", text=search_text)`. Templates can
+still invoke public attribute and index lookups and custom formatting code.
+
 ## Supported versions
 
 Only the latest release receives security fixes.

@@ -3,6 +3,13 @@
 All notable changes to this project are documented here. The format is based on
 Keep a Changelog, and this project adheres to Semantic Versioning.
 
+## [Unreleased]
+
+### Security
+
+- Block private attribute and index traversal in log message templates and
+  cap format width and precision at 1,024, including nested specs.
+
 ## [1.8.0] - 2026-12-02
 
 ### Added
