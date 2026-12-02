@@ -245,7 +245,7 @@ dependencies = [
 
 [[package]]
 name = "structguru-core"
-version = "1.8.0"
+version = "1.8.1"
 dependencies = [
  "fancy-regex",
  "fastrand",
@@ -258,7 +258,7 @@ dependencies = [
 
 [[package]]
 name = "structguru-py"
-version = "1.8.0"
+version = "1.8.1"
 dependencies = [
  "pyo3",
  "regex",
