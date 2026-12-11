@@ -3,6 +3,36 @@
 All notable changes to this project are documented here. The format is based on
 Keep a Changelog, and this project adheres to Semantic Versioning.
 
+## [1.8.3] - 2026-12-12
+
+### Added
+
+- Configure structured field conversion, rendered record size, and Celery
+  context size with `max_record_nodes`, `max_record_bytes`, and
+  `max_context_bytes`. Track replacements and skipped contexts with
+  `writer_metrics()["records_truncated"]` and `writer_metrics()["contexts_dropped"]`.
+
+### Changed
+
+- Raise Rust dependency version requirements and refresh the lockfile.
+- Refresh the Python lockfile to the latest stable dependency releases.
+
+### Fixed
+
+- Preserve each concurrent caller's native flush target.
+- Keep relative file destinations stable across working directory changes,
+  incremental updates, and fork. Rebuild filters and counters in the child.
+- Skip diagnostics on a full stderr pipe during stdlib and fork recovery errors.
+
+### Security
+
+- Keep configured callable sinks paired with the redaction policy of the
+  accepted record across reconfiguration.
+- Preserve Enum key aliases during field merges and template lookup, including
+  indexed fields. Follow Python's decimal-index rules for Unicode field names.
+- Check complete ASGI header values and apply active patterns before cutting
+  long ASGI and Celery worker values.
+
 ## [1.8.2] - 2026-12-02
 
 ### Changed
@@ -1148,7 +1178,8 @@ Keep a Changelog, and this project adheres to Semantic Versioning.
   0.3.0 and 1.0.1 have no git tag, and 0.1.0 and 0.1.1 have no entry.
 -->
 
-[Unreleased]: https://github.com/kidoz/structguru/compare/v1.8.2...HEAD
+[Unreleased]: https://github.com/kidoz/structguru/compare/v1.8.3...HEAD
+[1.8.3]: https://github.com/kidoz/structguru/compare/v1.8.2...v1.8.3
 [1.8.2]: https://github.com/kidoz/structguru/compare/v1.8.0...v1.8.2
 [1.8.0]: https://github.com/kidoz/structguru/compare/v1.7.2...v1.8.0
 [1.7.2]: https://github.com/kidoz/structguru/compare/v1.7.1...v1.7.2
