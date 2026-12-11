@@ -16,6 +16,8 @@ Keep a Changelog, and this project adheres to Semantic Versioning.
 
 - Raise Rust dependency version requirements and refresh the lockfile.
 - Refresh the Python lockfile to the latest stable dependency releases.
+- Allow the test-only `orjson` advisories, which have no fixed release, to pass
+  the dependency audit until a fix is published.
 
 ### Fixed
 

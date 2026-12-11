@@ -96,6 +96,17 @@ python-source = "src"
 # the sdist too, or PyPI rejects the upload (the wheel already bundles it).
 include = [{ path = "LICENSE", format = "sdist" }]
 
+[tool.uv.audit]
+# `orjson` is a test-only dependency for the golden parity suite and is never
+# shipped in the wheel. These advisories have no fixed release; an ignore
+# expires automatically once one is published.
+ignore-until-fixed = [
+    "PYSEC-2026-4403",
+    "PYSEC-2026-4404",
+    "PYSEC-2026-4405",
+    "PYSEC-2026-4406",
+]
+
 [tool.ruff]
 target-version = "py311"
 line-length = 99
