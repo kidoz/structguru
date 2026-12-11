@@ -30,7 +30,7 @@ python -c "import structguru; print(structguru.__version__)"
 You should see the version number:
 
 ```text
-1.8.2
+1.8.3
 ```
 
 ## Write your first log line
