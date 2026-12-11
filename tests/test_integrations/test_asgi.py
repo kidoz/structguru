@@ -530,3 +530,14 @@ async def test_extracted_header_redaction_follows_custom_sensitive_keys() -> Non
     # The well-known credential header stays redacted with custom keys.
     assert contexts[0]["x-tenant-id"] == "[REDACTED]"
     assert contexts[0]["x-api-key"] == "[REDACTED]"
+
+
+def test_header_policy_precedes_truncation() -> None:
+    import structguru
+
+    structguru.configure(target="memory", sensitive_patterns=["CANARY[0-9]{8}"])
+    middleware = StructguruMiddleware(_simple_app, extract_headers=["x-note", "x-bad"])
+    fields = middleware._extract_header_context(
+        {b"x-note": b"x" * 246 + b"CANARY12345678", b"x-bad": b"x" * 256 + b"\x00"}
+    )
+    assert fields == {"x-note": "x" * 246 + "[REDACTED]"}

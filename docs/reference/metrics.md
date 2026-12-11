@@ -16,6 +16,8 @@ off, and after `shutdown()`).
 | Key | Type | Meaning |
 |---|---|---|
 | `enqueued` | `int` | Records accepted into the writer queue. |
+| `records_truncated` | `int` | Records replaced by a size marker during rendering. Each replacement counts once, regardless of how many destinations receive it. |
+| `contexts_dropped` | `int` | Celery contexts skipped on export or import because they exceeded `max_context_bytes`. |
 | `dropped` | `int` | Records the writer queue discarded because it was full (`overflow="drop"`). Such records still reach `stream_sink`, callable sinks, and the Sentry hook. |
 | `dequeued` | `int` | Records the writer thread has taken from the queue. |
 | `written` | `int` | Records written to at least one native destination. |

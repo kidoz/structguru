@@ -231,10 +231,10 @@ def test_concurrent_local_repr_keeps_redaction_and_traversal_state_isolated() ->
 
 
 def test_concurrent_template_analysis_preserves_redaction_and_consumed_fields() -> None:
-    from structguru import core
+    from structguru import _formatting
 
     workers, records_per_worker = 4, 300
-    core._extract_format_keys.cache_clear()
+    _formatting._extract_format_keys.cache_clear()
     _runtime.configure(target="memory", maxsize=32)
     try:
 
@@ -267,7 +267,7 @@ def test_concurrent_template_analysis_preserves_redaction_and_consumed_fields() 
             for worker in range(workers)
             for sequence in range(records_per_worker)
         }
-        assert core._extract_format_keys.cache_info().currsize == 1024
+        assert _formatting._extract_format_keys.cache_info().currsize == 1024
         assert not _gil_enabled()
     finally:
         _runtime.shutdown()

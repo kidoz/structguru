@@ -16,6 +16,7 @@ import dataclasses
 import datetime
 import decimal
 import enum
+import json
 import math
 import os
 import threading
@@ -103,8 +104,33 @@ def _pattern_text(text: str, redact: Callable[[str], str] | None) -> str:
         return REDACTED
 
 
+class _ContextTooLarge(Exception):
+    """Stop the traversal as soon as the aggregate header budget runs out."""
+
+
+class _HeaderBudget:
+    """Charge compact ASCII JSON bytes during traversal, including punctuation."""
+
+    def __init__(self, limit: int, incoming: bool) -> None:
+        self.remaining = limit
+        self.incoming = incoming
+
+    def charge(self, size: int) -> None:
+        self.remaining -= size
+        if self.remaining < 0:
+            raise _ContextTooLarge
+
+    def scalar(self, value: Any) -> Any:
+        self.charge(len(json.dumps(value, ensure_ascii=True)))
+        return value
+
+
 def _export_value(
-    value: Any, sensitive: frozenset[str], depth: int, redact: Callable[[str], str] | None = None
+    value: Any,
+    sensitive: frozenset[str],
+    depth: int,
+    redact: Callable[[str], str] | None = None,
+    budget: _HeaderBudget | None = None,
 ) -> Any:
     """Coerce *value* into JSON- and AMQP-safe scalars and containers.
 
@@ -113,79 +139,106 @@ def _export_value(
     marker rather than its ``str()``/``repr()`` (which could expose internals).
     Strings, containers, integers, and nesting depth are bounded.
     """
+    if budget is None:
+        budget = _HeaderBudget(64 * 1024, False)
     cls = type(value)
     if value is None or cls is bool:
-        return value
+        return budget.scalar(value)
     if issubclass(cls, str):
-        text = _pattern_text(str.__str__(value), redact)
-        return text if len(text) <= _MAX_STR else text[:_MAX_STR] + TRUNCATED_SUFFIX
+        text = str.__str__(value)
+        # Incoming keys and intact values retain their identity for the
+        # renderer. Only a value we are about to cut needs early redaction.
+        if not budget.incoming or len(text) > _MAX_STR:
+            text = _pattern_text(text, redact)
+        return budget.scalar(text if len(text) <= _MAX_STR else text[:_MAX_STR] + TRUNCATED_SUFFIX)
     if issubclass(cls, int) and not issubclass(cls, enum.Enum):
         number = int.__int__(value)
-        text = str(number)
-        redacted = _pattern_text(text, redact)
-        if redacted != text or not _INT64_MIN <= number <= _INT64_MAX:
-            return (
-                redacted if len(redacted) <= _MAX_STR else redacted[:_MAX_STR] + TRUNCATED_SUFFIX
+        digits = str(number)
+        masked = (
+            digits
+            if budget.incoming and len(digits) <= _MAX_STR
+            else _pattern_text(digits, redact)
+        )
+        if masked != digits or not _INT64_MIN <= number <= _INT64_MAX:
+            return budget.scalar(
+                masked if len(masked) <= _MAX_STR else masked[:_MAX_STR] + TRUNCATED_SUFFIX
             )
-        return number
+        return budget.scalar(number)
     if issubclass(cls, float) and not issubclass(cls, enum.Enum):
         real = float.__float__(value)
-        return real if math.isfinite(real) else None
-    if issubclass(cls, enum.Enum):
-        return (
-            _export_value(value.value, sensitive, depth + 1, redact)
-            if depth < _MAX_DEPTH
-            else "<max depth exceeded>"
-        )
-    if issubclass(cls, (datetime.datetime, datetime.date, datetime.time)):
-        return (
-            _export_value(value.isoformat(), sensitive, depth + 1, redact)
-            if depth < _MAX_DEPTH
-            else "<max depth exceeded>"
-        )
+        return budget.scalar(real if math.isfinite(real) else None)
     if issubclass(cls, (uuid.UUID, decimal.Decimal, PurePath)):
-        return _export_value(str(value), sensitive, depth, redact)
+        return _export_value(str(value), sensitive, depth, redact, budget)
     if depth >= _MAX_DEPTH:
-        return _pattern_text("<max depth exceeded>", redact)
+        return budget.scalar(
+            _pattern_text("<max depth exceeded>", None if budget.incoming else redact)
+        )
+    if issubclass(cls, enum.Enum):
+        return _export_value(value.value, sensitive, depth + 1, redact, budget)
+    if issubclass(cls, (datetime.datetime, datetime.date, datetime.time)):
+        return _export_value(value.isoformat(), sensitive, depth + 1, redact, budget)
     if dataclasses.is_dataclass(cls) and not issubclass(cls, type):
         value = {field.name: getattr(value, field.name) for field in dataclasses.fields(value)}
     if issubclass(type(value), Mapping):
+        budget.charge(2)
         exported: dict[str, Any] = {}
         for raw_key, item in list(islice(value.items(), _MAX_ITEMS)):
-            if len(exported) >= _MAX_ITEMS:
-                break
             key = _export_key(raw_key)
             if key is None:
                 continue
             sensitive_key = _sensitive_export_key(raw_key, sensitive) or key.lower() in sensitive
-            key = _pattern_text(key, redact)
+            if not budget.incoming:
+                key = _pattern_text(key, redact)
             if len(key.encode("utf-8", "surrogatepass")) > _MAX_KEY_BYTES:
                 continue
+            budget.charge(1 + bool(exported))
+            budget.scalar(key)
             exported[key] = (
-                REDACTED if sensitive_key else _export_value(item, sensitive, depth + 1, redact)
+                budget.scalar(REDACTED)
+                if sensitive_key
+                else _export_value(item, sensitive, depth + 1, redact, budget)
             )
         return exported
     if issubclass(type(value), (list, tuple, set, frozenset)):
+        budget.charge(2)
         items: list[Any] = []
         for item in list(islice(value, _MAX_ITEMS)):
-            if len(items) >= _MAX_ITEMS:
-                break
-            items.append(_export_value(item, sensitive, depth + 1, redact))
+            if items:
+                budget.charge(1)
+            items.append(_export_value(item, sensitive, depth + 1, redact, budget))
         return items
-    return _export_value(f"<unsupported: {type(value).__name__}>", sensitive, depth, redact)
+    return _export_value(
+        f"<unsupported: {type(value).__name__}>", sensitive, depth, redact, budget
+    )
 
 
-def _export_context(context: Mapping[str, Any]) -> dict[str, Any]:
-    """Return *context* redacted and coerced for a message header."""
-    _runtime._ensure_process()
+def _bounded_context(context: Mapping[str, Any], *, incoming: bool) -> dict[str, Any]:
     state = _runtime.current_runtime()
     keys = state.settings.sensitive_keys if state is not None else None
     sensitive = DEFAULT_SENSITIVE_KEYS if keys is None else frozenset(key.lower() for key in keys)
     redact = (
         state.config.redact_patterns if state is not None and state.config.pattern_count else None
     )
-    exported = _export_value(context, sensitive, 0, redact)
-    return exported if isinstance(exported, dict) else {}
+    limit = state.settings.max_context_bytes if state is not None else 64 * 1024
+    try:
+        result = _export_value(
+            context,
+            frozenset() if incoming else sensitive,
+            0,
+            redact,
+            _HeaderBudget(limit, incoming),
+        )
+    except _ContextTooLarge:
+        if state is not None:
+            state.context_drops.increment()
+        return {}
+    return result if isinstance(result, dict) else {}
+
+
+def _export_context(context: Mapping[str, Any]) -> dict[str, Any]:
+    """Return redacted, bounded context for the broker."""
+    _runtime._ensure_process()
+    return _bounded_context(context, incoming=False)
 
 
 def _normalize_keys(context_keys: Sequence[str] | None) -> frozenset[str] | None:
@@ -207,13 +260,17 @@ def _import_context(ctx: Any, selected_keys: frozenset[str] | None) -> dict[str,
     """
     if not isinstance(ctx, Mapping):
         return {}
-    selected = {
-        key: value
-        for key, value in ctx.items()
-        if isinstance(key, str) and (selected_keys is None or key in selected_keys)
-    }
-    bounded = _export_value(selected, frozenset(), 0, None)
-    return bounded if isinstance(bounded, dict) else {}
+    selected = dict(
+        islice(
+            (
+                (key, value)
+                for key, value in ctx.items()
+                if isinstance(key, str) and (selected_keys is None or key in selected_keys)
+            ),
+            _MAX_ITEMS,
+        )
+    )
+    return _bounded_context(selected, incoming=True)
 
 
 def setup_celery_logging(

@@ -62,8 +62,10 @@ with the same runtime snapshot. Exceptions are formatted with CPython's own
 `traceback` module, or built into a structured dictionary when
 `structured_exceptions=True`. OpenTelemetry trace injection and
 `metric_processor` receive the merged fields as a Python mapping, merged by
-the same native merge the renderer uses. Without hooks, no Python dictionary
-of merged fields is ever built.
+the same native merge the renderer uses. With no hooks, the common case of
+a small record with plain string keys avoids building a merged Python dict.
+Wide records use dictionary lookup to avoid repeated scans, and unusual
+keys use the same path to preserve their identity for redaction.
 
 ## The native call
 
@@ -95,13 +97,19 @@ The call then:
 
 In the common production shape (no stream sink, no Sentry processor, and no
 callable sink registered) the rendered line goes from the renderer straight
-into the queue and never becomes a Python string. If a callable sink is
-registered while the record is being prepared, Rust delivers that same line
-without formatting the record again. Stream and Sentry paths return the line,
-and for Sentry the redacted JSON record, to Python. One native submission
+into the queue and never becomes a Python string. If a persistent sink is
+registered with `logger.add()` while the record is being prepared, Rust can
+deliver that same line without formatting the record again. Configured
+callbacks, streams and Sentry use the capture path, which returns the line
+and, for Sentry, the redacted JSON record to Python. One native submission
 lease implementation covers both plain and Python-assisted paths, closing the
 interval in which the writer has accepted a record but `flush()` cannot yet
 see its other destinations.
+
+The renderer shares a conversion budget across the field sources and checks
+the final encoded size before enqueueing. If either limit is exceeded, every
+rendered destination gets the same replacement event. See
+[Settings](../reference/settings.md) for the limits and defaults.
 
 The [record format reference](../reference/record-format.md) lists the fields
 and value conversions exactly.
@@ -137,9 +145,11 @@ free-threaded CPython build does not switch the GIL back on.
 
 The active configuration is an immutable snapshot: the writer, the compiled
 `RuntimeConfig`, the level threshold, the filters, the hooks, and the sink
-settings. `configure()` and `update()` build a complete new snapshot and
-publish it with one assignment. A logging call reads the current snapshot once
-and uses it for every stage.
+settings. The generation builder constructs the resources for a new snapshot
+before the runtime publishes it with one assignment. Fork recovery uses the
+same builder with fresh process-local state. Configured callbacks belong to
+that snapshot. Sinks registered with `logger.add()` have a separate lifetime.
+A logging call reads the current snapshot once and uses it for every stage.
 
 This has two consequences. A call never observes a half-applied
 configuration, even while another thread reconfigures and even without a GIL.

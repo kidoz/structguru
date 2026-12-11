@@ -213,3 +213,52 @@ def test_bytes_key_decoding_is_bounded_and_strict() -> None:
     assert rust._convert_value_debug({b"a" * 128: 1}) == {"a" * 128: 1}
     assert rust._convert_value_debug({b"a" * 129: 1}) == {"<unsupported: bytes>": 1}
     assert rust._convert_value_debug({b"\xff": 1}) == {"<unsupported: bytes>": 1}
+
+
+@pytest.mark.parametrize("format", ["json", "console"])
+@pytest.mark.parametrize("capture", [True, False])
+def test_enum_identity_survives_merge_and_template_lookup(format: str, capture: bool) -> None:
+    class BinaryKey(bytes, enum.Enum):
+        PASSWORD = b"public"
+
+    events: list[dict[str, Any]] = []
+    structguru.configure(
+        target="memory",
+        format=format,
+        colors=False,
+        sentry_processor=(lambda _, m, e: events.append(e)) if capture else None,
+    )
+    fields = {StringKey.password: "CANARY"}
+    log = structguru.logger.bind(public="old")
+    log.info("merge", **fields)
+    log.bind(**fields).info("bind")
+    log.info("binary", data={BinaryKey.PASSWORD: "CANARY"})
+    log.info("{public}", **fields)
+    log.info("{data[public]}", data=fields)
+    log.info("{data[3]}", data={IntegerKey.PASSWORD: "CANARY"})
+    with structguru.logger.contextualize(public="old"), structguru.logger.contextualize(**fields):
+        structguru.logger.info("context")
+    structguru.flush()
+    lines = _runtime.drain_messages()
+    assert len(lines) == 7
+    assert all("CANARY" not in line and "[REDACTED]" in line for line in lines)
+    assert "CANARY" not in str(events)
+    assert len(events) == (7 if capture else 0)
+
+
+def test_unreadable_enum_alias_and_unicode_template_key_fail_closed() -> None:
+    class Unreadable(enum.StrEnum):
+        password = "public"
+
+        def __getattribute__(self, name: str) -> Any:
+            if name == "_name_":
+                raise ValueError
+            return super().__getattribute__(name)
+
+    structguru.configure(target="memory", sensitive_keys=["²", "password"])
+    structguru.logger.info("{²}", **{"²": "CANARY"})
+    structguru.logger.info("{data[public]}", data={Unreadable.password: "CANARY"})
+    structguru.flush()
+    lines = _runtime.drain_messages()
+    assert [json.loads(line)["message"] for line in lines] == ["[REDACTED]"] * 2
+    assert "CANARY" not in str(lines)

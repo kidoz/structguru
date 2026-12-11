@@ -14,7 +14,36 @@ use structguru_core::Value;
 
 const MAX_VALUE_DEPTH: usize = 64;
 const MAX_BYTES_KEY: usize = 128;
-type ContainerStack = Vec<usize>;
+/// Shared by every field in a record. Repeated references consume the same
+/// budget as independent values, while cycle detection stays path-local.
+pub(crate) struct Conversion {
+    active: Vec<usize>,
+    nodes: usize,
+    bytes: usize,
+    pub(crate) exceeded: bool,
+}
+
+impl Conversion {
+    pub(crate) fn new(nodes: usize, bytes: usize) -> Self {
+        Self {
+            active: Vec::new(),
+            nodes,
+            bytes,
+            exceeded: false,
+        }
+    }
+
+    fn fits(&mut self, count: usize) -> bool {
+        self.exceeded |= count > self.nodes;
+        !self.exceeded
+    }
+
+    fn charge(&mut self, bytes: usize) -> bool {
+        self.exceeded |= bytes > self.bytes;
+        self.bytes = self.bytes.saturating_sub(bytes);
+        !self.exceeded
+    }
+}
 
 struct KnownTypes {
     enumeration: Py<PyType>,
@@ -50,7 +79,7 @@ fn key_aliases(key: &Bound<'_, PyAny>) -> PyResult<Vec<String>> {
         || key.is_exact_instance_of::<PyInt>()
         || key.is_exact_instance_of::<PyFloat>()
         || key.is_exact_instance_of::<PyBool>()
-        || key.is_instance_of::<PyBytes>()
+        || key.is_exact_instance_of::<PyBytes>()
         || key.is_none()
     {
         return Ok(Vec::new());
@@ -76,7 +105,7 @@ fn convert_aliased_value(
     aliases: PyResult<Vec<String>>,
     obj: &Bound<'_, PyAny>,
     depth: usize,
-    containers: &mut ContainerStack,
+    containers: &mut Conversion,
 ) -> PyResult<Value> {
     let aliases = match aliases {
         Ok(aliases) => aliases,
@@ -130,6 +159,16 @@ pub(crate) fn _render_json_debug(obj: Bound<'_, PyAny>) -> PyResult<String> {
 /// Keys that render alike (see [`is_plain_key`]) collapse into one entry, the
 /// later value winning at the earlier key's position.
 pub(crate) fn convert_fields(fields: &Bound<'_, PyDict>) -> PyResult<Vec<(String, Value)>> {
+    convert_fields_with_budget(fields, &mut Conversion::new(usize::MAX, usize::MAX))
+}
+
+fn convert_fields_with_budget(
+    fields: &Bound<'_, PyDict>,
+    containers: &mut Conversion,
+) -> PyResult<Vec<(String, Value)>> {
+    if !containers.fits(fields.len()) {
+        return Ok(Vec::new());
+    }
     let mut entries: Vec<(String, Value)> = Vec::with_capacity(fields.len());
     let mut plain = true;
     for item in fields.items().iter() {
@@ -138,10 +177,12 @@ pub(crate) fn convert_fields(fields: &Bound<'_, PyDict>) -> PyResult<Vec<(String
         let value = pair.get_item(1)?;
         plain &= is_plain_key(&key);
         let text = field_key(&key)?;
-        let mut containers = ContainerStack::with_capacity(8);
+        if !containers.charge(text.len()) {
+            break;
+        }
         entries.push((
             text,
-            convert_aliased_value(key_aliases(&key), &value, 1, &mut containers)?,
+            convert_aliased_value(key_aliases(&key), &value, 1, containers)?,
         ));
     }
     if !plain {
@@ -195,7 +236,16 @@ pub(crate) fn merge_record_fields(
     kwargs: &Bound<'_, PyDict>,
     contextvars: &Bound<'_, PyDict>,
     exception: Option<&Bound<'_, PyAny>>,
+    containers: &mut Conversion,
 ) -> PyResult<Vec<(String, Value)>> {
+    if !containers.fits(bound.len().max(kwargs.len()).max(contextvars.len())) {
+        return Ok(Vec::new());
+    }
+    // Keep the vector fast path for small records. With many updates its
+    // repeated position scans are quadratic, so use the dict merge instead.
+    if kwargs.len() + contextvars.len() > 64 {
+        return merge_dict_fields(bound, kwargs, contextvars, exception, containers);
+    }
     let mut pairs: Vec<(Bound<'_, PyAny>, Bound<'_, PyAny>)> =
         Vec::with_capacity(bound.len() + kwargs.len() + contextvars.len());
     pairs.extend(bound.iter());
@@ -206,7 +256,7 @@ pub(crate) fn merge_record_fields(
     // With plain keys, rendered-text equality is Python key equality, so the
     // merge can run on the converted keys.
     if !pairs.iter().all(|(key, _)| is_plain_key(key)) {
-        return merge_rendered_alike_fields(bound, kwargs, contextvars, exception);
+        return merge_dict_fields(bound, kwargs, contextvars, exception, containers);
     }
 
     let mut entries: Vec<(String, Value)> =
@@ -214,45 +264,60 @@ pub(crate) fn merge_record_fields(
     let mut pairs = pairs.into_iter();
     // Bound keys are unique, so no position lookup is needed.
     for (key, value) in pairs.by_ref().take(bound_end) {
-        entries.push((field_key(&key)?, convert_py_value(&value)?));
+        let key = field_key(&key)?;
+        if !containers.charge(key.len()) {
+            break;
+        }
+        entries.push((key, convert_py_value_inner(&value, 1, containers)?));
     }
     for (key, value) in pairs.by_ref().take(kwargs_end - bound_end) {
         let key = field_key(&key)?;
         if RESERVED_FIELD_KEYS.contains(&key.as_str()) {
             continue;
         }
-        let value = convert_py_value(&value)?;
+        if !containers.charge(key.len()) {
+            break;
+        }
+        let value = convert_py_value_inner(&value, 1, containers)?;
         upsert_entry(&mut entries, key, value);
     }
     for (key, value) in pairs {
+        if containers.exceeded {
+            break;
+        }
         let key = field_key(&key)?;
         if entries.iter().any(|(existing, _)| *existing == key) {
             continue;
         }
-        let value = convert_py_value(&value)?;
+        if !containers.charge(key.len()) {
+            break;
+        }
+        let value = convert_py_value_inner(&value, 1, containers)?;
         entries.push((key, value));
     }
     if let Some(exception) = exception {
-        let value = convert_py_value(exception)?;
+        let value = convert_py_value_inner(exception, 1, containers)?;
         upsert_entry(&mut entries, "exception".to_owned(), value);
     }
     Ok(entries)
 }
 
-/// [`merge_record_fields`] for sources holding a key that is not plain (see
+/// [`merge_record_fields`] for wide records or non-plain keys (see
 /// [`is_plain_key`]): merge by Python key equality exactly as the Python-side
 /// [`merge_fields`] does for the enrichment hooks, then convert the merged
 /// mapping, collapsing keys that render alike. Both paths therefore render
 /// the same record.
-fn merge_rendered_alike_fields(
+fn merge_dict_fields(
     bound: &Bound<'_, PyDict>,
     kwargs: &Bound<'_, PyDict>,
     contextvars: &Bound<'_, PyDict>,
     exception: Option<&Bound<'_, PyAny>>,
+    containers: &mut Conversion,
 ) -> PyResult<Vec<(String, Value)>> {
-    let mut entries = convert_fields(&merge_fields(bound, kwargs, contextvars)?)?;
+    let mut entries =
+        convert_fields_with_budget(&merge_fields(bound, kwargs, contextvars)?, containers)?;
     if let Some(exception) = exception {
-        let value = convert_py_value(exception)?;
+        let value = convert_py_value_inner(exception, 1, containers)?;
         upsert_entry(&mut entries, "exception".to_owned(), value);
     }
     Ok(entries)
@@ -274,7 +339,19 @@ pub(crate) fn merge_fields<'py>(
     kwargs: &Bound<'py, PyDict>,
     contextvars: &Bound<'py, PyDict>,
 ) -> PyResult<Bound<'py, PyDict>> {
-    let merged = bound.copy()?;
+    let preserve_identity = !bound.is_empty()
+        && !kwargs.is_empty()
+        && (bound
+            .iter()
+            .any(|(key, _)| !key.is_exact_instance_of::<PyString>())
+            || kwargs
+                .iter()
+                .any(|(key, _)| !key.is_exact_instance_of::<PyString>()));
+    let mut merged = if preserve_identity {
+        PyDict::new(bound.py())
+    } else {
+        bound.copy()?
+    };
     for (key, value) in kwargs.iter() {
         if let Ok(text) = key.cast::<PyString>()
             && let Ok(text) = text.to_str()
@@ -283,6 +360,13 @@ pub(crate) fn merge_fields<'py>(
             continue;
         }
         merged.set_item(key, value)?;
+    }
+    if preserve_identity {
+        merged = bound
+            .py()
+            .import("structguru._contextvars")?
+            .call_method1("_overlay", (bound, merged))?
+            .cast_into()?;
     }
     if contextvars.is_empty() {
         return Ok(merged);
@@ -316,7 +400,7 @@ pub(crate) fn merge_fields<'py>(
 const DEPTH_MARKER: &str = "<max depth exceeded>";
 
 fn convert_py_value(obj: &Bound<'_, PyAny>) -> PyResult<Value> {
-    let mut containers = ContainerStack::with_capacity(8);
+    let mut containers = Conversion::new(usize::MAX, usize::MAX);
     convert_py_value_inner(obj, 1, &mut containers)
 }
 
@@ -331,7 +415,23 @@ fn convert_py_value(obj: &Bound<'_, PyAny>) -> PyResult<Value> {
 fn convert_py_value_inner(
     obj: &Bound<'_, PyAny>,
     depth: usize,
-    containers: &mut ContainerStack,
+    containers: &mut Conversion,
+) -> PyResult<Value> {
+    if !containers.fits(1) {
+        return Ok(Value::Null);
+    }
+    containers.nodes -= 1;
+    let value = convert_node(obj, depth, containers)?;
+    if let Value::String(text) | Value::Raw(text) = &value {
+        containers.charge(text.len());
+    }
+    Ok(value)
+}
+
+fn convert_node(
+    obj: &Bound<'_, PyAny>,
+    depth: usize,
+    containers: &mut Conversion,
 ) -> PyResult<Value> {
     if depth > MAX_VALUE_DEPTH {
         return Ok(Value::String(DEPTH_MARKER.to_owned()));
@@ -356,6 +456,10 @@ fn convert_py_value_inner(
         let Some(container_id) = enter_container(obj, containers) else {
             return Ok(marker("cycle", obj));
         };
+        if !containers.fits(dict.len()) {
+            leave_container(container_id, containers);
+            return Ok(Value::Null);
+        }
         let result = convert_dict(dict, depth, containers);
         leave_container(container_id, containers);
         return result;
@@ -364,6 +468,10 @@ fn convert_py_value_inner(
         let Some(container_id) = enter_container(obj, containers) else {
             return Ok(marker("cycle", obj));
         };
+        if !containers.fits(list.len()) {
+            leave_container(container_id, containers);
+            return Ok(Value::Null);
+        }
         let snapshot = list.get_slice(0, list.len());
         let result = convert_items(snapshot.iter(), snapshot.len(), depth, containers);
         leave_container(container_id, containers);
@@ -373,6 +481,10 @@ fn convert_py_value_inner(
         let Some(container_id) = enter_container(obj, containers) else {
             return Ok(marker("cycle", obj));
         };
+        if !containers.fits(tuple.len()) {
+            leave_container(container_id, containers);
+            return Ok(Value::Null);
+        }
         let result = convert_items(tuple.iter(), tuple.len(), depth, containers);
         leave_container(container_id, containers);
         return result;
@@ -513,7 +625,7 @@ fn convert_big_int(obj: &Bound<'_, PyAny>) -> PyResult<Value> {
 fn convert_dict(
     dict: &Bound<'_, PyDict>,
     depth: usize,
-    containers: &mut ContainerStack,
+    containers: &mut Conversion,
 ) -> PyResult<Value> {
     let mut entries = Vec::with_capacity(dict.len());
     let mut plain = true;
@@ -526,6 +638,9 @@ fn convert_dict(
         let value = pair.get_item(1)?;
         let aliases = key_aliases(&key);
         let (key, plain_key) = convert_map_key(&key, depth, containers)?;
+        if !containers.charge(key.len()) {
+            break;
+        }
         plain &= plain_key;
         entries.push((
             key,
@@ -550,7 +665,7 @@ fn convert_dict(
 fn convert_map_key(
     key: &Bound<'_, PyAny>,
     depth: usize,
-    containers: &mut ContainerStack,
+    containers: &mut Conversion,
 ) -> PyResult<(String, bool)> {
     if let Ok(bytes) = key.cast::<PyBytes>() {
         let bytes = bytes.as_bytes();
@@ -584,10 +699,13 @@ fn convert_items<'py>(
     items: impl Iterator<Item = Bound<'py, PyAny>>,
     capacity: usize,
     depth: usize,
-    containers: &mut ContainerStack,
+    containers: &mut Conversion,
 ) -> PyResult<Value> {
     let mut values = Vec::with_capacity(capacity);
     for item in items {
+        if containers.exceeded {
+            break;
+        }
         values.push(convert_py_value_inner(&item, depth + 1, containers)?);
     }
     Ok(Value::List(values))
@@ -603,7 +721,7 @@ fn convert_items<'py>(
 fn convert_exotic_leaf(
     obj: &Bound<'_, PyAny>,
     depth: usize,
-    containers: &mut ContainerStack,
+    containers: &mut Conversion,
 ) -> PyResult<Value> {
     let type_object = obj.get_type();
 
@@ -664,14 +782,20 @@ fn convert_exotic_leaf(
 fn convert_dataclass(
     obj: &Bound<'_, PyAny>,
     depth: usize,
-    containers: &mut ContainerStack,
+    containers: &mut Conversion,
 ) -> PyResult<Value> {
     let dataclasses = obj.py().import("dataclasses")?;
     let fields = dataclasses.call_method1("fields", (obj,))?;
     let fields = fields.cast::<PyTuple>()?;
+    if !containers.fits(fields.len()) {
+        return Ok(Value::Null);
+    }
     let mut entries = Vec::with_capacity(fields.len());
     for field in fields.iter() {
         let key = field.getattr("name")?.extract::<String>()?;
+        if !containers.charge(key.len()) {
+            break;
+        }
         let value = obj.getattr(key.as_str())?;
         entries.push((key, convert_py_value_inner(&value, depth + 1, containers)?));
     }
@@ -683,20 +807,20 @@ fn convert_dataclass(
 /// [`leave_container`] before the caller returns, including on error paths,
 /// so a recovered failure cannot leave a stale entry that later reports a
 /// false cycle.
-fn enter_container(obj: &Bound<'_, PyAny>, containers: &mut ContainerStack) -> Option<usize> {
+fn enter_container(obj: &Bound<'_, PyAny>, containers: &mut Conversion) -> Option<usize> {
     let container_id = obj.as_ptr() as usize;
-    if containers.contains(&container_id) {
+    if containers.active.contains(&container_id) {
         return None;
     }
-    containers.push(container_id);
+    containers.active.push(container_id);
     Some(container_id)
 }
 
-fn leave_container(container_id: usize, containers: &mut ContainerStack) {
+fn leave_container(container_id: usize, containers: &mut Conversion) {
     // Pop outside the assertion: release builds compile `debug_assert_eq!` out
     // entirely, and a pop that never ran made every repeated reference — the
     // same dict in two list slots — look like a cycle.
-    let popped = containers.pop();
+    let popped = containers.active.pop();
     debug_assert_eq!(popped, Some(container_id));
 }
 

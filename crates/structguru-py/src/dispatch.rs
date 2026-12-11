@@ -817,8 +817,8 @@ impl Registry {
         !self.configured.is_empty() || !self.runtime.is_empty()
     }
 
-    fn set_configured(&mut self, callbacks: Vec<Py<PyAny>>) {
-        self.configured = callbacks
+    fn configured_sinks(callbacks: Vec<Py<PyAny>>) -> Vec<Sink> {
+        callbacks
             .into_iter()
             .enumerate()
             .map(|(index, callback)| Sink {
@@ -827,7 +827,11 @@ impl Registry {
                 min_level: 0,
                 level_callback: None,
             })
-            .collect();
+            .collect()
+    }
+
+    fn set_configured(&mut self, callbacks: Vec<Py<PyAny>>) {
+        self.configured = Self::configured_sinks(callbacks);
         self.eligible.clear();
     }
 
@@ -1495,13 +1499,14 @@ impl CallableDispatcher {
     /// Logs emitted inside a sink callback, on the dispatch worker or during a
     /// raw stdlib delivery, bypass callable delivery. They still reach the
     /// native writer, but cannot recursively feed or block their own worker.
-    #[pyo3(signature = (line, level, *, overflow))]
+    #[pyo3(signature = (line, level, *, overflow, configured=None))]
     pub(crate) fn enqueue(
         &self,
         py: Python<'_>,
         line: String,
         level: i64,
         overflow: &str,
+        configured: Option<Vec<Py<PyAny>>>,
     ) -> PyResult<bool> {
         if in_callback() {
             return Ok(true);
@@ -1509,33 +1514,48 @@ impl CallableDispatcher {
         let blocking = overflow == "block";
         let (channel, lease_id, sinks) = {
             let mut registry = self.inner.lock_registry();
-            let Some(channel) = registry.channel.as_ref() else {
+            if registry.halt != Halt::Running {
                 return Ok(true);
-            };
-            let channel = Arc::clone(&channel.get().inner);
-            let sinks = match registry.eligible.get(&level) {
-                Some(sinks) => Arc::clone(sinks),
-                None => {
-                    let sinks: Arc<[Sink]> = registry
-                        .configured
-                        .iter()
-                        .chain(registry.runtime.values())
-                        .filter(|sink| level >= sink.min_level)
-                        .map(|sink| sink.clone_ref(py))
-                        .collect();
-                    // A bridged stdlib record may carry any level number.
-                    if registry.eligible.len() < MAX_CACHED_LEVELS {
-                        registry.eligible.insert(level, Arc::clone(&sinks));
-                    }
-                    sinks
+            }
+            // A stream write or conversion may have overlapped reconfiguration.
+            // Reuse the current queue for ordering, but never substitute its
+            // configured recipients for those of the rendering snapshot.
+            let previous = configured
+                .filter(|callbacks| !registry.is_configured_with(callbacks))
+                .map(Registry::configured_sinks);
+            let cached = previous.is_none();
+            let sinks = if cached && let Some(sinks) = registry.eligible.get(&level) {
+                Arc::clone(sinks)
+            } else {
+                let sinks: Arc<[Sink]> = previous
+                    .as_ref()
+                    .unwrap_or(&registry.configured)
+                    .iter()
+                    .chain(registry.runtime.values())
+                    .filter(|sink| level >= sink.min_level)
+                    .map(|sink| sink.clone_ref(py))
+                    .collect();
+                if cached && registry.eligible.len() < MAX_CACHED_LEVELS {
+                    registry.eligible.insert(level, Arc::clone(&sinks));
                 }
+                sinks
             };
             if sinks.is_empty() {
                 return Ok(true);
             }
+            // The replacement may have no sinks. Give late deliveries a
+            // sequenced worker and retire it immediately after reservation.
+            let temporary = registry.channel.is_none();
+            if temporary {
+                self.inner.start_channel(py, &mut registry)?;
+            }
+            let channel = Arc::clone(&registry.channel.as_ref().expect("installed").get().inner);
             let Some(lease_id) = channel.reserve() else {
                 return Ok(false);
             };
+            if temporary {
+                self.inner.retire_active(&mut registry);
+            }
             for sink in sinks.iter() {
                 if sink.token > 0 {
                     *registry.outstanding.entry(sink.token).or_insert(0) += 1;

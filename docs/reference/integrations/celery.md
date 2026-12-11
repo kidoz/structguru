@@ -84,16 +84,23 @@ Mapping keys:
   Pattern evaluation errors redact the entire text. Floating-point numbers,
   booleans, and `None` remain scalar values and are not pattern targets.
 
-If the context cannot be exported, the header is omitted. Publishing never
+The producer and worker each apply `max_context_bytes` (default 65536)
+to the selected context as they traverse it. The budget counts compact JSON
+with ASCII escaping, including keys and punctuation. Exceeding it exports an
+empty mapping or binds no incoming fields and increments `contexts_dropped`
+on the active runtime. The task itself still runs.
+
+If the context cannot otherwise be exported, the header is omitted. Publishing never
 fails because of the context.
 
 On the worker, an incoming `structguru_context` header is held to the same
 bounds before it is bound, whatever the producer sent: strings are cut at 1024
-characters, nesting at 8 levels, and containers at 100 items. Key redaction is
-left to the renderer when the task logs, as for any context field. A
-propagated key named `service`, `stack`, or `exception` becomes that field of
-the task's records, so for producers you do not control, pass `context_keys`
-as an allow-list.
+characters, nesting at 8 levels, and containers at 100 items. Before cutting
+a long string the worker applies its own active patterns to the full value.
+Key redaction is left to the renderer when the task logs, as for any context
+field. A propagated key named `service`, `stack`, or `exception` becomes that
+field of the task's records. For producers you do not control, pass
+`context_keys` as an allow-list.
 
 ## API
 

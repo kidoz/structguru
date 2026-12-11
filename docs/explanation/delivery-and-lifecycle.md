@@ -67,8 +67,10 @@ A record can have destinations besides the writer: a synchronous
 `stream_sink`, callable sinks, and a Sentry processor. They all follow the
 writer's decision about the record's lifecycle. A rejected record reaches none
 of them. A record the writer accepted just before a reconfiguration reaches
-all of them, the callable sinks through the replacement queue, which delivers
-after its predecessors. Once `shutdown()` has begun, callable sinks and Sentry
+the configured callbacks from that record's snapshot, even if a synchronous
+stream reconfigures logging before dispatch. The replacement queue delivers
+after its predecessors. Persistent `logger.add()` registrations are selected
+at dispatch time. Once `shutdown()` has begun, callable sinks and Sentry
 receive nothing more.
 
 The reason is that a record should have one fate. Before 1.4.0, the stream
@@ -168,7 +170,9 @@ has reached its destination. It first waits for submissions that started before
 the call to finish their native capture and hand the resulting line to the
 synchronous stream, callable queue, and Sentry. It then drains callable
 deliveries, since a callback may itself log to the writer, and waits for the
-writer to write and flush every covered record.
+writer to write and flush every covered record. When flush calls overlap,
+the writer services their targets in order. A later caller cannot move an
+earlier caller's target past a stalled record.
 
 This includes ordinary calls that render and enqueue entirely in Rust: they
 hold a native submission lease before rendering or waiting for queue space.
@@ -259,6 +263,8 @@ may have left locked:
 - It rebuilds callable dispatch from a lock-free copy of the sink
   registrations. Deliveries queued in the parent are not repeated in the
   child.
+- It starts fresh sampling and rate-limit counters and empty rate-limit
+  windows. Record and context size counters also start at zero.
 - It resets `lifecycle_metrics()` to zero for the new process.
 - It publishes the fresh runtime before running deferred sink finalizers, which
   may themselves log or reconfigure.
@@ -270,10 +276,11 @@ has been rebuilt. Register application child hooks after the first
 `configure()` if their log records must be delivered.
 
 If the child cannot start its writer, logging in that child is disabled as
-after `shutdown()`, and one line explaining why is written straight to file
-descriptor 2, because `sys.stderr` and the warnings machinery take locks that a
-vanished thread may hold. Before 1.4.0 such a child kept the dead writer, lost
-records without counting them, and hung in `flush()`.
+after `shutdown()`. The child tries to write a short diagnostic directly to
+file descriptor 2, skipping a full pipe. This avoids locks on `sys.stderr` or
+the warnings machinery that a vanished thread may hold. Before 1.4.0 such a
+child kept the dead writer, lost records without counting them, and hung in
+`flush()`.
 
 The stdout destination follows the same principle. On Unix it writes each line
 directly to file descriptor 1, with no buffer and no process-wide lock, so a
@@ -304,7 +311,9 @@ reopened on Unix. New log and lock files are created with mode `0600` on Unix,
 because log files routinely carry sensitive data; existing files keep their
 permissions. A relative `file_path` is resolved to an absolute one at
 `configure()`, so a later `os.chdir()` cannot split the log or move its lock
-and backups.
+and backups. A forked child and an `update()` that omits `file_path` reuse this
+path. Passing a new relative path explicitly resolves it from the current
+working directory.
 
 On Unix, opening a log or lock path rejects a final-component symlink and
 validates that the opened handle names a regular file, including on reopen.

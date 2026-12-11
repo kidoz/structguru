@@ -505,3 +505,74 @@ def test_level_rejects_native_overflow_consistently(value: int) -> None:
     ):
         with pytest.raises(ValueError, match="level must"):
             operation()
+
+
+@pytest.mark.parametrize(
+    ("key", "value"),
+    [
+        ("max_record_nodes", 0),
+        ("max_record_bytes", 255),
+        ("max_context_bytes", 1),
+        ("max_record_bytes", True),
+    ],
+)
+def test_invalid_resource_limit_preserves_runtime(key: str, value: int) -> None:
+    configure(target="null")
+    before = get_config()
+    with pytest.raises(ValueError, match=key):
+        update(**{key: value})
+    assert get_config() is before
+
+
+@pytest.mark.parametrize("output", ["json", "console"])
+@pytest.mark.parametrize("capture", [True, False])
+def test_record_budgets_are_shared_across_fields_and_sinks(output: str, capture: bool) -> None:
+    events: list[dict[str, Any]] = []
+    lines: list[str] = []
+    configure(
+        target="memory",
+        format=output,
+        colors=False,
+        max_record_nodes=10,
+        max_record_bytes=256,
+        sentry_processor=(lambda _, m, e: events.append(e)) if capture else None,
+        callable_sinks=[lines.append] if capture else None,
+    )
+    shared: Any = ["CANARY"]
+    for _ in range(12):
+        shared = [shared, shared]
+    logger.info("nested", data=shared)
+    logger.bind(a=list(range(5))).info("merged", b=list(range(5)))
+    logger.info("CANARY" + "é" * 126)
+    logger.info("escaped", x="\0" * 100)
+    logger.info("normal", safe=42)
+    flush()
+    records = _runtime.drain_messages()
+    assert len(records) == 5
+    assert all(len(line.encode()) <= 256 for line in records)
+    assert all("<record truncated>" in line for line in records[:-1])
+    assert "CANARY" not in str(records)
+    assert "normal" in records[-1] and "42" in records[-1]
+    if output == "json":
+        assert all(json.loads(line)["level"] == "INFO" for line in records)
+    if capture:
+        assert lines == records
+        assert [event["event"] for event in events] == ["<record truncated>"] * 4 + ["normal"]
+    assert _runtime.writer_metrics()["records_truncated"] == 4
+    update(level="DEBUG")
+    assert _runtime.writer_metrics()["records_truncated"] == 4
+    update(max_record_nodes=100)
+    assert _runtime.writer_metrics()["records_truncated"] == 0
+
+
+def test_wide_record_merge_respects_precedence_and_conversion_budget() -> None:
+    configure(target="memory", max_record_nodes=100)
+    fields = {f"k{i}": i for i in range(100)}
+    with logger.contextualize(k2=-1):
+        log = logger.bind(k1=-1)
+        log.info("fits", **fields)
+        log.info("too big", **fields, extra=True)
+    flush()
+    first, second = map(json.loads, _runtime.drain_messages())
+    assert {key: first[key] for key in fields} == fields
+    assert second["message"] == "<record truncated>"

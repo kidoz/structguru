@@ -94,7 +94,8 @@ structguru: stdlib emit failed (ValueError)
 The line names the exception's type only. It carries no record text, argument,
 or traceback, because diagnostics bypass redaction, and it goes to the
 descriptor directly so a replaced `sys.stderr` and `Handler.handleError()`
-subclasses are not involved.
+subclasses are not involved. A full stderr pipe drops the diagnostic.
+The handler bounds its wait for a write that stalls after the readiness check.
 
 A `StructguruHandler` attached by other means (to a logger with
 `propagate=False`, or in a `dictConfig`) converts records the same way but is

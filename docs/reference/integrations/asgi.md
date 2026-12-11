@@ -48,7 +48,7 @@ the request field wins.
 | Missing header | Not bound. |
 | Credential header | Bound as `[REDACTED]`. Credential headers are `authorization`, `proxy-authorization`, `cookie`, `set-cookie`, `x-api-key`, `x-auth-token`, `x-access-token`, `x-csrf-token`, `x-csrftoken`, `x-xsrf-token`, `x-amz-security-token`, and any header in which a run of consecutive `-`- or `_`-separated words, joined by `_` or with nothing, equals an active sensitive key (`x-session-id` matches `session_id`; `x-goog-api-key` matches `api_key`). |
 | Encoding | The value must decode as strict UTF-8; otherwise it is not bound. |
-| Length | Values longer than 256 characters are cut to 256 characters and suffixed with `...[truncated]`. |
+| Length | For values longer than 256 characters, active patterns run before truncation. If the result still exceeds 256 characters, it is cut to 256 characters and suffixed with `...[truncated]`. |
 | Non-printable characters | A value containing any (CR, LF, NUL, other controls) is not bound. |
 
 Active sensitive keys are the configured `sensitive_keys`, or

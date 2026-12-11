@@ -11,7 +11,7 @@ import pytest
 import structguru._rust as rust
 
 from structguru import _runtime, logger
-from structguru.core import _safe_format
+from structguru._formatting import _safe_format
 
 
 def _gil_enabled() -> bool:

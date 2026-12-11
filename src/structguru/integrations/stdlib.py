@@ -11,7 +11,6 @@ console formatting, redaction, level filtering, and output stream as
     install_stdlib_bridge(level="INFO", suppress_loggers=("urllib3", "botocore"))
 
     import logging
-import os
     logging.getLogger("sqlalchemy.engine").info("SELECT 1")
     # -> {"logger":"sqlalchemy.engine","level":"INFO",...,"message":"SELECT 1"}
 
@@ -31,6 +30,7 @@ from typing import Any
 
 from structguru import _runtime
 from structguru._contextvars import _ctx
+from structguru._diagnostics import write_diagnostic
 from structguru._levels import method_for_level_number
 from structguru.config import _to_logging_level
 from structguru.core import Logger, _safe_format, _set_stdlib_bridge_active
@@ -247,11 +247,8 @@ class StructguruHandler(logging.Handler):
             # handleError prints the original record, traceback and arguments.
             # Diagnostics must not bypass native redaction on a failed emit.
             if logging.raiseExceptions:
-                try:
-                    name = ascii(type(exc).__name__[:80]).encode("ascii")
-                    os.write(2, b"structguru: stdlib emit failed (" + name + b")\n")
-                except OSError:
-                    pass
+                name = ascii(type(exc).__name__[:80]).encode("ascii")
+                write_diagnostic(b"structguru: stdlib emit failed (" + name + b")\n")
 
 
 def _apply_suppression(names: Iterable[str], level: str) -> None:

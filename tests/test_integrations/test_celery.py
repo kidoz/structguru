@@ -732,3 +732,34 @@ def test_after_fork_replaces_locked_setup_lock() -> None:
         integration._setup_lock.release()
     finally:
         inherited.release()
+
+
+def test_worker_patterns_precede_truncation() -> None:
+    from structguru import _runtime
+    from structguru.integrations import celery as integration
+
+    _runtime.configure(target="memory", sensitive_patterns=["CANARY[0-9]{8}"])
+    context = integration._import_context({"nested": ["x" * 1014 + "CANARY12345678"]}, None)
+    assert context == {"nested": ["x" * 1014 + "[REDACTED]"]}
+    _runtime.update(sensitive_patterns=["12345678901234$"])
+    number = 10**1027 + 12345678901234
+    assert integration._import_context({"n": number}, None) == {
+        "n": "1" + "0" * 1013 + "[REDACTED]"
+    }
+
+
+def test_aggregate_context_limit_counts_shared_values_and_json_escaping() -> None:
+    from structguru import _runtime
+    from structguru.integrations import celery as integration
+
+    data = {"x": ["é", "é"]}
+    limit = len(json.dumps(data, separators=(",", ":")))
+    _runtime.configure(target="null", max_context_bytes=limit)
+    assert integration._export_context(data) == data
+    assert integration._import_context(data, None) == data
+    _runtime.update(max_context_bytes=limit - 1)
+    assert integration._import_context(data, None) == {}
+    assert integration._export_context(data) == {}
+    shared = ["v"] * 10
+    assert integration._export_context({"shared": [shared] * 10}) == {}
+    assert _runtime.writer_metrics()["contexts_dropped"] == 3

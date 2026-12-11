@@ -1,11 +1,12 @@
 //! Rendering entry points and compiled per-record configuration.
 
 use crate::conversion::{
-    convert_fields, merge_record_fields, string_to_cow, string_to_owned, text_arguments,
+    Conversion, convert_fields, merge_record_fields, string_to_cow, string_to_owned, text_arguments,
 };
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 use pyo3::types::{PyDict, PyString};
+use std::sync::atomic::{AtomicU64, Ordering};
 use structguru_core::{RedactionPattern, Value};
 
 // Never expose compiler diagnostics: they embed the pattern source.
@@ -320,6 +321,9 @@ pub(crate) struct RuntimeConfig {
     console: bool,
     colors: bool,
     pub(crate) blocking: bool,
+    max_record_nodes: usize,
+    max_record_bytes: usize,
+    truncated: AtomicU64,
 }
 
 impl RuntimeConfig {
@@ -389,6 +393,8 @@ impl RuntimeConfig {
         console=false,
         colors=false,
         blocking=true,
+        max_record_nodes=65536,
+        max_record_bytes=8388608,
     ))]
     fn new(
         service: &Bound<'_, PyString>,
@@ -399,6 +405,8 @@ impl RuntimeConfig {
         console: bool,
         colors: bool,
         blocking: bool,
+        max_record_nodes: usize,
+        max_record_bytes: usize,
     ) -> PyResult<Self> {
         let patterns = sensitive_patterns
             .unwrap_or_default()
@@ -414,7 +422,15 @@ impl RuntimeConfig {
             console,
             colors,
             blocking,
+            max_record_nodes,
+            max_record_bytes,
+            truncated: AtomicU64::new(0),
         })
+    }
+
+    #[getter]
+    fn truncated(&self) -> u64 {
+        self.truncated.load(Ordering::Relaxed)
     }
 
     #[getter]
@@ -478,7 +494,8 @@ pub(crate) fn render_record(
     json_copy: bool,
     created: Option<&Bound<'_, PyAny>>,
 ) -> PyResult<(String, Option<String>)> {
-    let entries = merge_record_fields(bound, kwargs, contextvars, exception)?;
+    let mut budget = Conversion::new(config.max_record_nodes, config.max_record_bytes);
+    let entries = merge_record_fields(bound, kwargs, contextvars, exception, &mut budget)?;
     // A filter or record factory may set `created` to anything; a value that
     // is not a representable number stamps the current time instead.
     let created = created.and_then(|value| value.extract::<f64>().ok());
@@ -489,7 +506,53 @@ pub(crate) fn render_record(
     let timestamp = created
         .and_then(structguru_core::unix_to_iso8601)
         .unwrap_or_else(structguru_core::now_iso8601);
-    if config.console {
+    // Never cut JSON, UTF-8, or a pattern match in half. Substitute one
+    // fixed event across *all* destinations, including the Sentry JSON copy.
+    let truncated = || -> PyResult<(String, Option<String>)> {
+        config.truncated.fetch_add(1, Ordering::Relaxed);
+        let marker = "<record truncated>";
+        let json = structguru_core::render_line(
+            vec![],
+            "",
+            level,
+            "",
+            marker,
+            &timestamp,
+            None,
+            None,
+            None,
+            None,
+        )
+        .map_err(|err| PyValueError::new_err(err.to_string()))?;
+        let mut line = if config.console {
+            structguru_core::render_line_console(
+                vec![],
+                "",
+                level,
+                "",
+                marker,
+                false,
+                &timestamp,
+                None,
+                None,
+                None,
+                None,
+            )
+        } else {
+            json.clone()
+        };
+        line.push('\n');
+        Ok((line, json_copy.then_some(json)))
+    };
+    if budget.exceeded
+        || message.len() > config.max_record_bytes
+        || stack.is_some_and(|text| text.len() > config.max_record_bytes)
+        || logger.len() > config.max_record_bytes
+        || config.service.len() > config.max_record_bytes
+    {
+        return truncated();
+    }
+    let (mut line, json) = if config.console {
         let json = if json_copy {
             Some(config.render_json(
                 entries.clone(),
@@ -502,12 +565,22 @@ pub(crate) fn render_record(
         } else {
             None
         };
-        let mut line = config.render_console(entries, &logger, level, &message, stack, &timestamp);
-        line.push('\n');
-        return Ok((line, json));
-    }
-    let mut line = config.render_json(entries, &logger, level, &message, stack, &timestamp)?;
-    let json = json_copy.then(|| line.clone());
+        (
+            config.render_console(entries, &logger, level, &message, stack, &timestamp),
+            json,
+        )
+    } else {
+        let line = config.render_json(entries, &logger, level, &message, stack, &timestamp)?;
+        let json = json_copy.then(|| line.clone());
+        (line, json)
+    };
     line.push('\n');
+    if line.len() > config.max_record_bytes
+        || json
+            .as_ref()
+            .is_some_and(|copy| copy.len() > config.max_record_bytes)
+    {
+        return truncated();
+    }
     Ok((line, json))
 }

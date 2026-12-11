@@ -23,10 +23,25 @@ _ctx: contextvars.ContextVar[dict[str, Any]] = contextvars.ContextVar(
 )
 
 
+def _overlay(base: dict[str, Any], updates: dict[str, Any]) -> dict[str, Any]:
+    """Keep the winning key object and the first key's position on collision."""
+    if (
+        not base
+        or all(type(key) is str for key in updates)
+        and all(type(key) is str for key in base)
+    ):
+        return {**base, **updates}
+    # A dict update otherwise keeps the original key, losing an overriding
+    # StrEnum's sensitive member name (or attributing it to a plain override).
+    pairs = {key: (key, value) for key, value in base.items()}
+    pairs.update({key: (key, value) for key, value in updates.items()})
+    return dict(pairs.values())
+
+
 def bind_contextvars(**kwargs: Any) -> None:
     """Merge *kwargs* into the current context (copy-on-write)."""
     current = _ctx.get()
-    _ctx.set({**current, **kwargs})
+    _ctx.set(_overlay(current, kwargs))
 
 
 def clear_contextvars() -> None:
@@ -57,7 +72,7 @@ def bound_contextvars(**kwargs: Any) -> Iterator[None]:
     untouched.
     """
     previous = _ctx.get()
-    installed = {**previous, **kwargs}
+    installed = _overlay(previous, kwargs)
     token = _ctx.set(installed)
     try:
         yield

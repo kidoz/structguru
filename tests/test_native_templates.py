@@ -6,7 +6,7 @@ from typing import Any
 
 import pytest
 
-from structguru import core
+from structguru import _formatting
 
 
 @pytest.mark.parametrize(
@@ -26,7 +26,7 @@ from structguru import core
 def test_native_field_paths_retain_python_regex_semantics(
     field: str, expected: tuple[str, list[str]]
 ) -> None:
-    assert core._field_path(field) == expected
+    assert _formatting._field_path(field) == expected
 
 
 def test_native_field_path_preserves_string_subclass_methods() -> None:
@@ -37,15 +37,15 @@ def test_native_field_path_preserves_string_subclass_methods() -> None:
             calls.append(value)
             return super().find(value, *args)
 
-    assert core._field_path(Field("user.name")) == ("user", ["name"])
+    assert _formatting._field_path(Field("user.name")) == ("user", ["name"])
     assert calls == [".", "["]
 
 
 def test_native_analysis_keeps_nested_specs_and_unicode_digit_rules() -> None:
-    result = core._parse_template("{x:{width}.{precision}f} {².name} {π.APIKEY}")
+    result = _formatting._parse_template("{x:{width}.{precision}f} {².name} {π.APIKEY}")
     assert result == (
-        frozenset({"x", "width", "precision", "π"}),
-        frozenset({"x", "width", "precision", "name", "π", "apikey"}),
+        frozenset({"x", "width", "precision", "²", "π"}),
+        frozenset({"x", "width", "precision", "²", "name", "π", "apikey"}),
         True,
         True,
     )
@@ -63,14 +63,14 @@ def test_native_analysis_keeps_nested_specs_and_unicode_digit_rules() -> None:
     ],
 )
 def test_native_analysis_classifies_format_specs(message: str, requires_guard: bool) -> None:
-    result = core._parse_template(message)
+    result = _formatting._parse_template(message)
     assert isinstance(result, tuple)
     assert result[-1] is requires_guard
 
 
 @pytest.mark.parametrize("message", ["{", "}", "{x!}", "{x:{width}"])
 def test_native_analysis_returns_parse_errors(message: str) -> None:
-    result = core._parse_template(message)
+    result = _formatting._parse_template(message)
     assert isinstance(result, ValueError)
 
 
@@ -82,11 +82,11 @@ def test_native_analysis_does_not_cache_control_flow_exceptions(
         raise error
 
     with pytest.raises(error):
-        core._template_native._analyze_template(
+        _formatting._template_native._analyze_template(
             interrupted_parser,
-            core._python_field_path,
-            core.DEFAULT_SENSITIVE_KEYS,
-            core._oversized_format_spec,
+            _formatting._python_field_path,
+            _formatting.DEFAULT_SENSITIVE_KEYS,
+            _formatting._oversized_format_spec,
             "ignored",
         )
 
@@ -106,7 +106,7 @@ def test_native_analysis_redacts_sensitive_fields_before_lookup(message: str) ->
             pytest.fail("sensitive values must not be formatted")
 
     unreadable = Unreadable()
-    result = core._safe_format(
+    result = _formatting._safe_format(
         message, (), {"data": unreadable, "\udcff": unreadable, "PASSWORD": unreadable}
     )
     assert result[0] == "[REDACTED]"
@@ -121,20 +121,20 @@ def test_literal_specs_and_colons_skip_guarded_formatter(
     def fail_formatter(_sensitive: frozenset[str]) -> Any:
         pytest.fail("this template can use str.format")
 
-    monkeypatch.setattr(core, "_RedactingFormatter", fail_formatter)
-    assert core._safe_format(message, (), {"x": 1.25}) == (expected, {"x"})
+    monkeypatch.setattr(_formatting, "_RedactingFormatter", fail_formatter)
+    assert _formatting._safe_format(message, (), {"x": 1.25}) == (expected, {"x"})
 
 
 def test_native_analysis_preserves_the_bounded_python_cache() -> None:
-    core._extract_format_keys.cache_clear()
+    _formatting._extract_format_keys.cache_clear()
     try:
         for index in range(1100):
-            core._extract_format_keys(f"event-{index} {{name}}")
-        info = core._extract_format_keys.cache_info()
+            _formatting._extract_format_keys(f"event-{index} {{name}}")
+        info = _formatting._extract_format_keys.cache_info()
         assert info.maxsize == info.currsize == 1024
         assert info.misses == 1100
     finally:
-        core._extract_format_keys.cache_clear()
+        _formatting._extract_format_keys.cache_clear()
 
 
 @pytest.mark.parametrize(
@@ -159,7 +159,7 @@ def test_native_simple_format_matches_python_semantics(
     expected: str,
     consumed: set[str],
 ) -> None:
-    assert core._safe_format(message, args, kwargs) == (expected, consumed)
+    assert _formatting._safe_format(message, args, kwargs) == (expected, consumed)
 
 
 def test_native_simple_format_redacts_before_lookup_and_skips_python_analysis(
@@ -172,8 +172,8 @@ def test_native_simple_format_redacts_before_lookup_and_skips_python_analysis(
     def fail_analysis(_message: str) -> Any:
         pytest.fail("the simple native path must not invoke Python template analysis")
 
-    monkeypatch.setattr(core, "_extract_format_keys", fail_analysis)
-    assert core._safe_format("{password}", (), {"password": Unreadable()}) == (
+    monkeypatch.setattr(_formatting, "_extract_format_keys", fail_analysis)
+    assert _formatting._safe_format("{password}", (), {"password": Unreadable()}) == (
         "[REDACTED]",
         {"password"},
     )

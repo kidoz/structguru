@@ -8,7 +8,7 @@ from typing import Any
 
 import pytest
 
-from structguru import _runtime, core
+from structguru import _formatting, _runtime
 from structguru.core import Logger
 
 
@@ -24,7 +24,7 @@ from structguru.core import Logger
 )
 def test_bench_template_analysis_uncached(benchmark: Any, message: str) -> None:
     """Measure actual analysis without the LRU lookup hiding its cost."""
-    result = benchmark(core._parse_template, message)
+    result = benchmark(_formatting._parse_template, message)
     assert not isinstance(result, Exception)
     assert result[0]
 
@@ -32,18 +32,18 @@ def test_bench_template_analysis_uncached(benchmark: Any, message: str) -> None:
 def test_bench_template_analysis_cache_hit(benchmark: Any) -> None:
     """Measure the existing hot-cache lookup separately."""
     message = "order {order_id} accepted for {name}"
-    expected = core._extract_format_keys(message)
-    before = core._extract_format_keys.cache_info().hits
-    assert benchmark(core._extract_format_keys, message) == expected
-    assert core._extract_format_keys.cache_info().hits > before
+    expected = _formatting._extract_format_keys(message)
+    before = _formatting._extract_format_keys.cache_info().hits
+    assert benchmark(_formatting._extract_format_keys, message) == expected
+    assert _formatting._extract_format_keys.cache_info().hits > before
 
 
 @pytest.mark.parametrize("case", ["simple", "paths", "spec", "redacted", "long"])
 def test_bench_template_safe_format(benchmark: Any, case: str) -> None:
     """Measure parsing in the context of safe formatting with a warm cache."""
     message, fields, expected = _format_case(case)
-    assert core._safe_format(message, (), fields)[0] == expected
-    result = benchmark(core._safe_format, message, (), fields)
+    assert _formatting._safe_format(message, (), fields)[0] == expected
+    result = benchmark(_formatting._safe_format, message, (), fields)
     assert result[0] == expected
 
 

@@ -13,17 +13,20 @@ import importlib
 import io
 import json
 import os
-import select
 import sys
 import threading
 import traceback
-import warnings
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
-from dataclasses import dataclass, replace
+from dataclasses import replace
 from types import TracebackType
-from typing import Any, Protocol, TypedDict, Unpack, cast
+from typing import Any, Unpack, cast
 
+from structguru._diagnostics import _warn as _warn
+from structguru._diagnostics import _warn_from_native as _warn_from_native
+from structguru._diagnostics import write_diagnostic
+from structguru._generation import _NativeWriter, _RustModule, build_generation
+from structguru._generation import _RuntimeState as _RuntimeState
 from structguru._levels import METHOD_LEVELS
 from structguru._native_dispatch import (
     CallableDispatcherProtocol,
@@ -36,139 +39,6 @@ from structguru.settings import _MAX_LEVELNO, Settings, SettingsChanges, _level_
 # Outcome codes of the writer's fused ``log`` entry points (``Outcome`` in the
 # extension): accepted, dropped by a full queue, rejected by a closed writer.
 _ACCEPTED, _FULL, _CLOSED = 0, 1, 2
-
-
-class _RuntimeConfig(Protocol):
-    @property
-    def service(self) -> str: ...
-
-    @property
-    def console(self) -> bool: ...
-
-    @property
-    def colors(self) -> bool: ...
-
-    @property
-    def pattern_count(self) -> int: ...
-
-    def redact_patterns(self, text: str) -> str: ...
-
-
-class _NativeFilter(Protocol):
-    def allow(self, key: str, level: int) -> bool: ...
-
-    def is_empty(self) -> bool: ...
-
-    def stats(self) -> dict[str, int]: ...
-
-
-class _ExceptionConfig(TypedDict):
-    include_locals: bool
-    max_frames: int
-    max_local_repr: int
-    sensitive_keys: frozenset[str] | None
-    redact: Callable[[str], str] | None
-
-
-class _NativeWriter(Protocol):
-    def log_plain(
-        self,
-        config: _RuntimeConfig,
-        logger: str | None,
-        level: str,
-        message: str,
-        bound: dict[str, Any],
-        kwargs: dict[str, Any],
-        contextvars: dict[str, Any],
-        getframe: Any,
-        dispatcher: CallableDispatcherProtocol,
-        created: float | None = None,
-        levelno: int | None = None,
-    ) -> int: ...
-
-    def log(
-        self,
-        config: _RuntimeConfig,
-        logger: str,
-        level: str,
-        message: str,
-        bound: dict[str, Any],
-        kwargs: dict[str, Any],
-        contextvars: dict[str, Any],
-        exception: Any,
-        stack: str | None,
-        created: float | None = None,
-    ) -> int: ...
-
-    def log_capture(
-        self,
-        config: _RuntimeConfig,
-        logger: str,
-        level: str,
-        message: str,
-        bound: dict[str, Any],
-        kwargs: dict[str, Any],
-        contextvars: dict[str, Any],
-        exception: Any,
-        stack: str | None,
-        json_copy: bool,
-        created: float | None = None,
-    ) -> tuple[int, str, str | None]: ...
-
-    def flush(self, stall_timeout: float | None = None) -> int: ...
-
-    def close(self, stall_timeout: float | None = None) -> int: ...
-
-    def abandon(self) -> None: ...
-
-    def messages(self) -> list[str]: ...
-
-    def metrics(self) -> dict[str, Any]: ...
-
-
-class _RustModule(Protocol):
-    def report_unraisable(self, error: BaseException) -> None: ...
-
-    def submit_plain(self, *args: Any, **kwargs: Any) -> int | None: ...
-
-    def submit_stdlib(self, *args: Any, **kwargs: Any) -> Any: ...
-
-    def RuntimeConfig(
-        self,
-        service: str,
-        sensitive_keys: list[str] | None = None,
-        sensitive_patterns: list[str] | None = None,
-        pattern_replacement: str | None = None,
-        allow_backtracking: bool = False,
-        console: bool = False,
-        colors: bool = False,
-        blocking: bool = True,
-    ) -> _RuntimeConfig: ...
-
-    def merge_fields(
-        self, bound: dict[str, Any], kwargs: dict[str, Any], contextvars: dict[str, Any]
-    ) -> dict[str, Any]: ...
-
-    def NativeFilter(
-        self,
-        sample_rate: float = ...,
-        sample_max_level: str | None = ...,
-        rate_limit_max: int | None = ...,
-        rate_limit_period: float = ...,
-    ) -> _NativeFilter: ...
-
-    def _NativeStringWriter(
-        self,
-        maxsize: int,
-        paused: bool = ...,
-        fail_after: int | None = ...,
-        target: str = ...,
-        file_path: str | None = ...,
-        file_max_bytes: int = ...,
-        file_backup_count: int = ...,
-        also_stdout: bool = ...,
-        lock_timeout: float = ...,
-    ) -> _NativeWriter: ...
 
 
 def _load_rust_module() -> _RustModule | None:
@@ -198,48 +68,6 @@ def is_available() -> bool:
 
 
 # -- native configuration ---------------------------------------------------
-
-
-@dataclass(frozen=True)
-class _RuntimeState:
-    """Coherent native configuration snapshot used for one complete log call."""
-
-    writer: _NativeWriter
-    # Rust-owned per-record policy: service, redaction keys and compiled
-    # patterns, output format and colors, and the queue overflow policy.
-    config: _RuntimeConfig
-    settings: Settings
-    overflow: str
-    level_threshold: int
-    otel: bool
-    record_filter: _NativeFilter | None
-    exception_config: _ExceptionConfig | None
-    exception_carets: bool
-    metric_processor: Any
-    sentry_processor: Any
-    stream_sink: Any
-    # True when a Python hook (OTel enrichment, metric or Sentry processor)
-    # needs the merged field mapping before the record is rendered.
-    enrich: bool
-    # True when nothing outside the writer needs the rendered line: no
-    # synchronous stream sink and no Sentry line to hand back. Callable sinks
-    # are checked per call, since they register and retire at runtime.
-    fused: bool
-
-    @property
-    def service(self) -> str:
-        """Service name rendered into every record (owned by ``config``)."""
-        return self.config.service
-
-    @property
-    def console(self) -> bool:
-        """True when records render in the console format."""
-        return bool(self.config.console)
-
-    @property
-    def colors(self) -> bool:
-        """True when console output carries ANSI colors."""
-        return bool(self.config.colors)
 
 
 _state_lock = threading.Lock()
@@ -635,6 +463,11 @@ def configure(settings: Settings | None = None, **changes: Unpack[SettingsChange
     warning; see ``writer_metrics``). Pass ``maxsize=0`` only to explicitly opt
     into an unbounded queue.
 
+    ``max_record_nodes`` limits structured field conversion. ``max_record_bytes``
+    limits field text and rendered output. A record exceeding either limit
+    becomes a ``<record truncated>`` marker. ``max_context_bytes`` limits the
+    JSON representation of propagated Celery context in each direction.
+
     ``sensitive_patterns`` is a list of regex source strings applied (in addition
     to key-based redaction) to the message, the logger, service, and stack text,
     every field key and string value at any depth, and integers by their decimal
@@ -763,129 +596,23 @@ def update(**changes: Unpack[SettingsChanges]) -> None:
                 )
                 _lifecycle_generation += 1
                 return
-        if _apply_settings(settings, expected=state):
+        if _apply_settings(settings, expected=state, reuse_path="file_path" not in changes):
             return
 
 
-def _new_writer(settings: Settings) -> _NativeWriter:
-    """Construct a writer from the same settings in setup and fork recovery."""
-    assert _RUST is not None
-    return _RUST._NativeStringWriter(
-        settings.maxsize,
-        target=settings.target,
-        file_path=settings.file_path,
-        file_max_bytes=settings.file_max_bytes,
-        file_backup_count=settings.file_backup_count,
-        also_stdout=settings.also_stdout,
-        # Another process holding the sidecar lock for this long is treated
-        # like a stalled sink: an error for configure(), not a wait without end.
-        lock_timeout=_CALLABLE_STALL_TIMEOUT,
-    )
-
-
-def _apply_settings(settings: Settings, *, expected: _RuntimeState | None = None) -> bool:
+def _apply_settings(
+    settings: Settings, *, expected: _RuntimeState | None = None, reuse_path: bool = False
+) -> bool:
     """Build resources before publishing a snapshot; retry stale incremental updates."""
     global _runtime, _lifecycle_generation
     _ensure_process()
     if _RUST is None:
         msg = "native extension is not available"
         raise RuntimeError(msg)
-    # Resolve console/colors from the chosen format.
-    new_console = settings.format == "console"
-    new_colors = (
-        settings.colors
-        if settings.colors is not None
-        else (sys.stdout.isatty() if new_console else False)
+    new_runtime = build_generation(
+        _RUST, settings, _CALLABLE_STALL_TIMEOUT, reuse=expected if reuse_path else None
     )
-
-    # Compile the per-record policy once: service, redaction keys and patterns,
-    # output format, overflow. Rust's `regex` guarantees linear-time matching
-    # and therefore rejects backreferences and look-around; fail loudly at
-    # setup time — redaction that silently differs from what was configured is
-    # worse than an error. `allow_backtracking_patterns` routes rejected
-    # patterns to the bounded backtracking engine instead (validated the same way).
-    try:
-        new_config = _RUST.RuntimeConfig(
-            settings.service,
-            sensitive_keys=list(settings.sensitive_keys)
-            if settings.sensitive_keys is not None
-            else None,
-            sensitive_patterns=list(settings.sensitive_patterns)
-            if settings.sensitive_patterns
-            else None,
-            pattern_replacement=settings.pattern_replacement,
-            allow_backtracking=settings.allow_backtracking_patterns,
-            console=new_console,
-            colors=new_colors,
-            blocking=settings.overflow == "block",
-        )
-    except ValueError as exc:
-        if settings.allow_backtracking_patterns:
-            msg = f"invalid sensitive_patterns regex ({exc})."
-        else:
-            msg = (
-                f"unsupported sensitive_patterns regex ({exc}). Rust's regex engine "
-                "guarantees linear-time matching and does not support backreferences "
-                "or look-around. Rewrite the pattern with a capture group around "
-                "the prefix you want to keep, e.g. lookbehind "
-                "'(?<=password=)\\S+' becomes '(password=)\\S+' with "
-                "pattern_replacement='$1[REDACTED]', or "
-                "pass allow_backtracking_patterns=True to opt this pattern into a "
-                "bounded backtracking engine (loses the linear-time guarantee)."
-            )
-        raise ValueError(msg) from exc
-
-    new_exception_config: _ExceptionConfig | None = None
-    if settings.structured_exceptions:
-        new_exception_config = {
-            "include_locals": settings.exception_include_locals,
-            "max_frames": settings.exception_max_frames,
-            "max_local_repr": settings.exception_max_local_repr,
-            # Reuse the record-redaction keys for locals redaction; the
-            # processor compares lower-cased names against a frozenset.
-            "sensitive_keys": (
-                frozenset(k.lower() for k in settings.sensitive_keys)
-                if settings.sensitive_keys is not None
-                else None
-            ),
-            # Patterns see the bounded local-rendering prefix before its display cut.
-            "redact": new_config.redact_patterns if new_config.pattern_count else None,
-        }
-
-    new_filter: _NativeFilter | None = None
-    if settings.sample_rate < 1.0 or settings.rate_limit_max is not None:
-        new_filter = _RUST.NativeFilter(
-            sample_rate=settings.sample_rate,
-            sample_max_level=settings.sample_max_level.lower()
-            if settings.sample_max_level
-            else None,
-            rate_limit_max=settings.rate_limit_max,
-            rate_limit_period=settings.rate_limit_period,
-        )
-        if new_filter.is_empty():
-            new_filter = None
-
-    # Construct every fallible native resource before touching the active
-    # configuration. A bad target/path/value must not close a working logger.
-    new_writer = _new_writer(settings)
-    new_runtime = _RuntimeState(
-        writer=new_writer,
-        config=new_config,
-        settings=settings,
-        overflow=settings.overflow,
-        level_threshold=_level_number(settings.level),
-        otel=settings.otel,
-        record_filter=new_filter,
-        exception_config=new_exception_config,
-        exception_carets=settings.exception_carets,
-        metric_processor=settings.metric_processor,
-        sentry_processor=settings.sentry_processor,
-        stream_sink=settings.stream_sink,
-        enrich=settings.otel
-        or settings.metric_processor is not None
-        or settings.sentry_processor is not None,
-        fused=settings.sentry_processor is None and settings.stream_sink is None,
-    )
+    new_writer = new_runtime.writer
     with _state_lock:
         stale = expected is not None and _runtime is not expected
         old_runtime = _runtime
@@ -1032,7 +759,9 @@ def _after_in_child() -> None:
     respawned = False
     try:
         # Replay the full sink config so file paths and stdout mirroring survive fork.
-        writer = _new_writer(state.settings)
+        child = build_generation(
+            _RUST, state.settings, _CALLABLE_STALL_TIMEOUT, reuse=state, colors=state.colors
+        )
     except Exception as exc:  # noqa: BLE001 - os.fork() ignores errors raised by fork hooks
         # The abandoned writer has no worker: keeping it would accept records
         # nobody writes and hang flush(). Disable logging as shutdown() does.
@@ -1040,7 +769,7 @@ def _after_in_child() -> None:
         _lifecycle_generation += 1
         _report_fork_respawn_failure(exc)
     else:
-        _runtime = replace(state, writer=writer)
+        _runtime = child
         respawned = True
     finally:
         # The inherited dispatcher's worker thread and locks did not survive; a
@@ -1073,10 +802,7 @@ def _report_fork_respawn_failure(exc: Exception) -> None:
         "structguru: logging is disabled in this forked process because the log "
         f"writer could not be restarted: {type(exc).__name__}\n"
     )
-    try:
-        os.write(2, message.encode("utf-8", "replace"))
-    except OSError:
-        pass
+    write_diagnostic(message.encode("utf-8", "replace"))
 
 
 def shutdown() -> None:
@@ -1187,6 +913,7 @@ def render_and_enqueue(
             # A stdlib level may be any int; the dispatcher takes a 64-bit one.
             METHOD_LEVELS.get(level, 20) if levelno is None else min(levelno, _MAX_LEVELNO),
             overflow=runtime.overflow,
+            configured=runtime.settings.callable_sinks or (),
         )
         # Nor does Sentry, once shutdown() has disabled logging.
         if sentry_line is not None and current_runtime() is not None:
@@ -1225,144 +952,6 @@ def lifecycle_metrics() -> dict[str, int]:
     _ensure_process()
     with _drop_lock:
         return {"rejected": _lifecycle_rejected}
-
-
-# Identity of the default display hook, captured before tests install catchers.
-_SHOWWARNMSG_IMPL = getattr(warnings, "_showwarnmsg_impl", None)
-
-
-def _warn(message: str, *, stacklevel: int) -> None:
-    """Issue a diagnostic ``UserWarning`` that never interrupts or stalls the caller.
-
-    Diagnostics must not make logging fail. When a warnings filter turns the
-    warning into an exception (``-W error``), the exception is reported through
-    ``sys.unraisablehook`` instead, as CPython reports errors it cannot raise.
-    ``stacklevel`` counts from the caller of this function.
-
-    The warning cannot stall the caller on stderr either. A catcher on this
-    thread, or a replaced ``showwarning``, receives it as usual. Otherwise the
-    text is written when stderr can accept it; a write that does not finish
-    quickly is left to a daemon. A full stderr drops the diagnostic instead:
-    ``warnings.warn`` holds the process-wide warnings lock while it waits
-    there, and every later diagnostic, including the one reporting a stalled
-    sink, would wait for that lock.
-    """
-    if _warning_is_intercepted():
-        try:
-            warnings.warn(message, stacklevel=stacklevel + 1)
-        except Exception as exc:  # noqa: BLE001 - diagnostics must never break logging
-            assert _RUST is not None
-            _RUST.report_unraisable(exc)
-        return
-    if _stderr_is_writable() is False:
-        return
-    try:
-        with warnings.catch_warnings(record=True) as caught:
-            warnings.warn(message, stacklevel=stacklevel + 1)
-    except Exception as exc:  # noqa: BLE001 - diagnostics must never break logging
-        assert _RUST is not None
-        _RUST.report_unraisable(exc)
-        return
-    for item in caught:
-        _write_warning_nonblocking(item)
-
-
-def _warn_from_native(message: str, stacklevel: int) -> None:
-    """Issue a diagnostic raised by the native dispatcher (a drop or a sink error).
-
-    ``stacklevel`` counts from the Python frame that called into the native
-    dispatcher; this function and [`_warn`] add one frame each.
-    """
-    _warn(message, stacklevel=stacklevel + 1)
-
-
-def _warnings_are_recorded() -> bool:
-    """Return whether the active catcher stores warnings instead of displaying them."""
-    get_context = getattr(warnings, "_get_context", None)
-    if get_context is not None and getattr(get_context(), "log", None) is not None:
-        # Context-aware catch_warnings (free-threaded builds, and 3.14+ with
-        # -X context_aware_warnings) records into a context variable.
-        return True
-    impl = getattr(warnings, "_showwarnmsg_impl", None)
-    return _SHOWWARNMSG_IMPL is not None and impl is not _SHOWWARNMSG_IMPL
-
-
-def _warning_is_intercepted() -> bool:
-    """Return whether a catcher or a replaced ``showwarning`` receives the warning."""
-    if _warnings_are_recorded():
-        return True
-    original_show = getattr(warnings, "_showwarning_orig", None)
-    return original_show is not None and warnings.showwarning is not original_show
-
-
-# A full stderr must not add another stall on top of the sink timeout. A healthy
-# stderr accepts a short diagnostic well inside this bound; anything slower is
-# left to a daemon so the caller can return.
-_WARNING_WRITE_TIMEOUT = 0.05
-
-
-def _stderr_is_writable() -> bool | None:
-    """Return whether stderr can accept a write now.
-
-    ``None`` means the stream has no pollable descriptor, or this platform
-    cannot poll it. A duplicate is not used: ``dup`` shares the open-file
-    description, so changing its blocking flag would change stderr itself and
-    any stdout aliased onto the same pipe.
-    """
-    stream = sys.stderr
-    if stream is None:
-        return None
-    try:
-        fd = stream.fileno()
-    except (AttributeError, OSError, ValueError):
-        return None
-    try:
-        _readable, writable, _errors = select.select([], [fd], [], 0)
-    except (OSError, ValueError):
-        return None
-    return fd in writable
-
-
-def _write_stream_bounded(stream: Any, text: str) -> None:
-    """Write ``text`` without letting a stuck stream hold the caller.
-
-    The write runs on a daemon. The caller waits only
-    ``_WARNING_WRITE_TIMEOUT``. A stream that is still blocked after that keeps
-    the daemon; this call returns.
-    """
-    finished = threading.Event()
-
-    def write() -> None:
-        try:
-            stream.write(text)
-            flush = getattr(stream, "flush", None)
-            if flush is not None:
-                flush()
-        except Exception:  # noqa: BLE001 - a diagnostic write must not surface later
-            return
-        finally:
-            finished.set()
-
-    try:
-        threading.Thread(target=write, daemon=True).start()
-    except RuntimeError:
-        return
-    finished.wait(_WARNING_WRITE_TIMEOUT)
-
-
-def _write_warning_nonblocking(item: warnings.WarningMessage) -> None:
-    """Display one warning without waiting on a full stderr pipe."""
-    text = warnings.formatwarning(
-        item.message, item.category, item.filename, item.lineno, item.line
-    )
-    stream = sys.stderr
-    if stream is None:
-        return
-    # A pipe with no free space would block until a reader resumes. Drop the
-    # diagnostic instead. ``None`` (no pollable fd) still attempts a bounded write.
-    if _stderr_is_writable() is False:
-        return
-    _write_stream_bounded(stream, text)
 
 
 def _note_drop() -> None:
@@ -1487,6 +1076,10 @@ def writer_metrics() -> dict[str, Any] | None:
     calls on a synchronous ``stream_sink`` that raised; those lines reached the
     native destinations but not the stream.
 
+    ``records_truncated`` counts records replaced by a size marker.
+    ``contexts_dropped`` counts oversized Celery contexts skipped by the producer
+    or worker.
+
     Callable sinks (``callable_sinks`` and ``logger.add()``) add
     ``callable_dropped`` (deliveries dropped by a full callable queue in drop
     mode), ``callable_errors`` (sink calls that raised; the first and every
@@ -1502,6 +1095,8 @@ def writer_metrics() -> dict[str, Any] | None:
     if state is None:
         return None
     metrics = dict(state.writer.metrics())
+    metrics["records_truncated"] = state.config.truncated
+    metrics["contexts_dropped"] = state.context_drops.count()
     metrics.update(_callable_dispatcher.metrics())
     with _drop_lock:
         metrics["stream_errors"] = _stream_error_count

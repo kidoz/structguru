@@ -1325,3 +1325,110 @@ def test_non_blocking_full_stdout_waits_for_room_instead_of_dropping(tmp_path: P
     assert status["records"] == ["probe 0", "probe 1", "probe 2"]
     assert status["written"] == 3
     assert status["sink_errors"] == 0
+
+
+@pytest.mark.skipif(os.name != "posix", reason="requires POSIX pipe semantics")
+def test_bridge_and_fork_diagnostics_skip_full_stderr() -> None:
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            textwrap.dedent(
+                """
+    import logging
+    from structguru import _runtime
+    from structguru.integrations.stdlib import StructguruHandler
+    logging.raiseExceptions = True
+    """
+                + _FULL_STDERR
+                + """
+    record = logging.LogRecord("test", 40, "", 1, "%d", ("invalid",), None)
+    StructguruHandler().handle(record)
+    _runtime._report_fork_respawn_failure(ValueError("invalid"))
+    """
+                + _DRAIN_STDERR
+            ),
+        ],
+        timeout=5,
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode == 0, result.stderr
+
+
+@pytest.mark.skipif(not hasattr(os, "fork"), reason="requires fork")
+def test_child_filter_and_file_path_are_process_local(tmp_path: Path) -> None:
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            textwrap.dedent("""
+        import os
+        import structguru as sg
+        sg.configure(file_path="original.jsonl", rate_limit_max=1,
+                     rate_limit_period=3600, max_record_bytes=512)
+        sg.logger.info("oversize", data="x" * 512)
+        assert sg.writer_metrics()["records_truncated"] == 1
+        sg.logger.info("repeat", source="parent")
+        sg.logger.info("repeat")
+        os.mkdir("child")
+        os.chdir("child")
+        pid = os.fork()
+        if not pid:
+            try:
+                assert sg.writer_metrics()["rate_limited"] == 0
+                assert sg.writer_metrics()["records_truncated"] == 0
+                sg.logger.info("repeat", source="child")
+                sg.shutdown()
+            except BaseException:
+                os._exit(1)
+            os._exit(0)
+        assert os.waitpid(pid,0)[1] == 0
+        assert sg.writer_metrics()["rate_limited"] == 1
+        sg.shutdown()
+    """),
+        ],
+        cwd=tmp_path,
+        timeout=10,
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode == 0, result.stderr
+    records = (tmp_path / "original.jsonl").read_text().splitlines()
+    assert json.loads(records[0])["message"] == "<record truncated>"
+    assert [json.loads(line)["source"] for line in records[1:]] == ["parent", "child"]
+    assert not (tmp_path / "child" / "original.jsonl").exists()
+
+
+def test_warning_without_pollable_stderr(monkeypatch: pytest.MonkeyPatch) -> None:
+    from structguru import _diagnostics
+
+    output = io.StringIO()
+    monkeypatch.setattr(sys, "stderr", output)
+    monkeypatch.setattr(_diagnostics, "_warning_is_intercepted", lambda: False)
+    with warnings.catch_warnings():
+        warnings.simplefilter("always")
+        _diagnostics._warn("stream warning", stacklevel=1)
+    assert "UserWarning: stream warning" in output.getvalue()
+
+
+def test_stalled_diagnostic_releases_caller(monkeypatch: pytest.MonkeyPatch) -> None:
+    from structguru import _diagnostics
+
+    started = threading.Event()
+    release = threading.Event()
+    finished = threading.Event()
+
+    def stalled() -> None:
+        started.set()
+        release.wait(5)
+        finished.set()
+
+    monkeypatch.setattr(_diagnostics, "_WARNING_WRITE_TIMEOUT", 0.01)
+    try:
+        _diagnostics._write_bounded(stalled)
+        assert started.wait(1)
+        assert not finished.is_set()
+    finally:
+        release.set()
+    assert finished.wait(1)

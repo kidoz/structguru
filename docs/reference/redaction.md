@@ -45,6 +45,9 @@ configure(sensitive_keys=[*DEFAULT_SENSITIVE_KEYS, "internal_ref"])
   by member name or string value. UTF-8 bytes keys are decoded for output;
   Enum keys retain their serialized value. Invalid UTF-8 or longer bytes keys
   remain unsupported markers. Normalization collisions keep the last value.
+  When equal field keys collide across context, bound fields and call
+  arguments, the winning key supplies the aliases checked for redaction.
+  Template lookup checks Enum aliases on stored mapping keys too.
 - Naming `message`, `logger`, `service`, or `stack` in `sensitive_keys`
   replaces that whole text with `[REDACTED]`.
 - In the message, a placeholder whose name, attribute, or index names a

@@ -23,13 +23,13 @@ from typing import Any
 import pytest
 from conftest import configure
 
-from structguru import _runtime, core
+from structguru import _formatting, _runtime, core
+from structguru._formatting import _warn_format_failure
 from structguru.core import (
     Logger,
     _CallableHandler,
     _make_handler,
     _safe_format,
-    _warn_format_failure,
 )
 
 
@@ -1658,7 +1658,7 @@ class TestLoggingNeverRaises:
         kwargs: dict[str, Any],
         expected: str,
     ) -> None:
-        core._warn_unprintable_message.cache_clear()
+        _formatting._warn_unprintable_message.cache_clear()
         unraisable: list[BaseException | None] = []
         monkeypatch.setattr(sys, "unraisablehook", lambda hook: unraisable.append(hook.exc_value))
         _runtime.configure(target="memory")
@@ -1695,7 +1695,7 @@ def test_long_templates_are_not_cached() -> None:
     import gc
     import tracemalloc
 
-    core._extract_format_keys.cache_clear()
+    _formatting._extract_format_keys.cache_clear()
     tracemalloc.start()
     try:
         before = tracemalloc.get_traced_memory()[0]
@@ -1709,7 +1709,7 @@ def test_long_templates_are_not_cached() -> None:
     finally:
         tracemalloc.stop()
     assert retained < 1_000_000
-    assert core._extract_format_keys.cache_info().currsize == 0
+    assert _formatting._extract_format_keys.cache_info().currsize == 0
     assert len([w for w in caught if "failed to format" in str(w.message)]) == 2
 
 

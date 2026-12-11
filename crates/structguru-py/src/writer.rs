@@ -399,6 +399,7 @@ impl NativeStringWriter {
                     levelno
                         .unwrap_or_else(|| i64::from(structguru_core::method_level_number(level))),
                     if config.blocking { "block" } else { "drop" },
+                    Some(Vec::new()),
                 )?;
             }
             outcome

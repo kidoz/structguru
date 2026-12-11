@@ -79,14 +79,14 @@ fn lowercase<'py>(text: &Bound<'py, PyString>) -> PyResult<Bound<'py, PyString>>
         .cast_into()?)
 }
 
-fn is_digit(text: &Bound<'_, PyString>) -> PyResult<bool> {
+fn is_decimal(text: &Bound<'_, PyString>) -> PyResult<bool> {
     if let Ok(ascii) = text.to_str()
         && ascii.is_ascii()
     {
         return Ok(!ascii.is_empty() && ascii.bytes().all(|c| c.is_ascii_digit()));
     }
     // Python's Unicode digit tables and lowercasing remain authoritative.
-    text.call_method0(pyo3::intern!(text.py(), "isdigit"))?
+    text.call_method0(pyo3::intern!(text.py(), "isdecimal"))?
         .extract()
 }
 
@@ -111,7 +111,7 @@ fn analyze<'py>(
                 continue;
             }
             let (root, path) = field_path(fallback, field.cast::<PyString>()?)?;
-            if root.is_truthy()? && !is_digit(&root)? {
+            if root.is_truthy()? && !is_decimal(&root)? {
                 names.add(lowercase(&root)?)?;
                 consumed.add(root)?;
             }
@@ -209,7 +209,12 @@ pub(crate) fn _format_simple<'py>(
     kwargs: &Bound<'py, PyDict>,
     sensitive: &Bound<'py, PyAny>,
 ) -> PyResult<Option<(Bound<'py, PyString>, Bound<'py, PyFrozenSet>)>> {
-    if !message.is_exact_instance_of::<PyString>() || !args.iter().all(|value| is_scalar(&value)) {
+    if !message.is_exact_instance_of::<PyString>()
+        || kwargs
+            .iter()
+            .any(|(key, _)| !key.is_exact_instance_of::<PyString>())
+        || !args.iter().all(|value| is_scalar(&value))
+    {
         return Ok(None);
     }
     let Ok(text) = message.to_str() else {

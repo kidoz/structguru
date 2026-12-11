@@ -106,9 +106,21 @@ def coerce_header_value(raw: object, *, max_len: int = HEADER_VALUE_MAX_LEN) -> 
             return None
     if not isinstance(raw, str):
         return None
-    if len(raw) > max_len:
-        raw = raw[:max_len] + TRUNCATED_SUFFIX
-    return raw if raw.isprintable() else None
+    if not raw.isprintable():
+        return None
+    if len(raw) <= max_len:
+        return raw
+    from structguru import _runtime
+
+    state = _runtime.current_runtime()
+    if state is not None and state.config.pattern_count:
+        try:
+            raw = state.config.redact_patterns(raw)
+        except Exception:
+            return REDACTED
+        if not raw.isprintable():
+            return None
+    return raw if len(raw) <= max_len else raw[:max_len] + TRUNCATED_SUFFIX
 
 
 def active_sensitive_keys() -> frozenset[str]:

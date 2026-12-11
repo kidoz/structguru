@@ -860,3 +860,50 @@ def test_partial_file_failure_is_visible_while_stdout_keeps_working(
     assert metrics["sink_errors"] == 1
     assert len(path.read_text().splitlines()) == 1
     assert len(capfd.readouterr().out.splitlines()) == 2
+
+
+@pytest.mark.parametrize(
+    "old_registered,new_registered", [(True, True), (True, False), (False, True)]
+)
+def test_configured_callbacks_follow_rendering_policy(
+    old_registered: bool, new_registered: bool
+) -> None:
+    old: list[str] = []
+    new: list[str] = []
+
+    class Switch:
+        def write(self, line: str) -> None:
+            structguru.configure(
+                target="null",
+                sensitive_keys=["internal_ref"],
+                callable_sinks=[new.append] if new_registered else [],
+            )
+
+    structguru.configure(
+        target="null", stream_sink=Switch(), callable_sinks=[old.append] if old_registered else []
+    )
+    structguru.logger.info("first", internal_ref="CANARY")
+    structguru.logger.info("second", internal_ref="CANARY")
+    structguru.flush()
+    assert [json.loads(line)["message"] for line in old] == (["first"] if old_registered else [])
+    assert [json.loads(line)["message"] for line in new] == (["second"] if new_registered else [])
+    assert "CANARY" not in str(new)
+
+
+def test_update_preserves_resolved_file_path(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    structguru.configure(file_path="app.jsonl")
+    other = tmp_path / "other"
+    other.mkdir()
+    monkeypatch.chdir(other)
+    structguru.update(service="updated")
+    structguru.logger.info("original")
+    structguru.flush()
+    assert not (other / "app.jsonl").exists()
+    assert json.loads((tmp_path / "app.jsonl").read_text())["message"] == "original"
+    structguru.update(file_path="app.jsonl")
+    structguru.logger.info("explicit")
+    structguru.flush()
+    assert json.loads((other / "app.jsonl").read_text())["message"] == "explicit"

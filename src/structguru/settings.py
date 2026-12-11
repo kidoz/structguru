@@ -60,6 +60,9 @@ class SettingsChanges(TypedDict, total=False):
     callable_sinks: Sequence[Callable[[str], None]] | None
     callable_queue_maxsize: int
     stream_sink: Any
+    max_record_nodes: int
+    max_record_bytes: int
+    max_context_bytes: int
 
 
 @dataclass(frozen=True)
@@ -102,6 +105,9 @@ class Settings:
     callable_sinks: Sequence[Callable[[str], None]] | None = None
     callable_queue_maxsize: int = 1024
     stream_sink: Any = None
+    max_record_nodes: int = 65_536
+    max_record_bytes: int = 8 * 1024 * 1024
+    max_context_bytes: int = 64 * 1024
 
     def __post_init__(self) -> None:
         """Validate scalar values and detach caller-owned collections."""
@@ -140,6 +146,9 @@ class Settings:
                 raise ValueError(msg)
         for name, minimum in (
             ("maxsize", 0),
+            ("max_record_nodes", 1),
+            ("max_record_bytes", 256),
+            ("max_context_bytes", 2),
             ("file_max_bytes", 0),
             ("file_backup_count", 0),
             ("exception_max_frames", 0),

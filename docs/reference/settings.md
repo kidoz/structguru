@@ -24,8 +24,21 @@ described in [Resolution order](configuration.md#resolution-order).
 | `stream_sink` | object with `write()`, or `None` | `None` | none | Stream that receives each rendered line synchronously on the calling thread, in addition to the native writer. |
 | `callable_sinks` | `Sequence[Callable[[str], None]] \| None` | `None` | none | Callables that receive each rendered line on the dispatch thread. |
 | `callable_queue_maxsize` | `int` (>= 1) | `1024` | none | Capacity of the dispatch queue shared by `callable_sinks` and `logger.add()` sinks. |
+| `max_record_nodes` | `int` (>= 1) | `65536` | none | Maximum number of values visited during native structured field conversion, including nested containers and repeated references. |
+| `max_record_bytes` | `int` (>= 256) | `8388608` | none | Budget for converted field text and maximum size of each rendered line in UTF-8 bytes, including its newline. |
+| `max_context_bytes` | `int` (>= 2) | `65536` | none | Size budget for [Celery](integrations/celery.md) context on export and import, measured as compact JSON with ASCII escaping. |
 | `maxsize` | `int` (>= 0) | `8192` | none | Capacity of the native writer queue. `0` means unbounded. |
 | `overflow` | `str` | `"block"` | none | Policy for a full writer queue and a full dispatch queue: `"block"` waits for space; `"drop"` discards the new record or delivery, counts it, and emits a rate-limited warning. |
+
+A record exceeding a conversion or output limit becomes a single
+`<record truncated>` event with the original level and timestamp. The marker
+omits the original fields, logger name, and service. The same decision applies
+to the console line and the Sentry JSON copy. Conversion checks run before
+redaction, so even a value that would have been masked can trigger the limit.
+
+These limits bound structured conversion and emitted bytes. Python formatting,
+hooks, pattern replacement, and rendering can allocate temporary data before
+the final size check. See [Metrics](metrics.md) for the counters.
 
 ### Levels and filtering
 
