@@ -3,7 +3,7 @@
 All notable changes to this project are documented here. The format is based on
 Keep a Changelog, and this project adheres to Semantic Versioning.
 
-## [Unreleased]
+## [1.8.4] - 2026-12-31
 
 ### Changed
 
@@ -1200,7 +1200,8 @@ Keep a Changelog, and this project adheres to Semantic Versioning.
   0.3.0 and 1.0.1 have no git tag, and 0.1.0 and 0.1.1 have no entry.
 -->
 
-[Unreleased]: https://github.com/kidoz/structguru/compare/v1.8.3...HEAD
+[Unreleased]: https://github.com/kidoz/structguru/compare/v1.8.4...HEAD
+[1.8.4]: https://github.com/kidoz/structguru/compare/v1.8.3...v1.8.4
 [1.8.3]: https://github.com/kidoz/structguru/compare/v1.8.2...v1.8.3
 [1.8.2]: https://github.com/kidoz/structguru/compare/v1.8.0...v1.8.2
 [1.8.0]: https://github.com/kidoz/structguru/compare/v1.7.2...v1.8.0
