@@ -396,7 +396,9 @@ class Logger:
         # renderer adds "exception" as the last field and places "stack"
         # between "service" and "message" like StackInfoRenderer.
         exception = (
-            (_runtime.build_exception_field(exc_info, runtime) or None) if exc_info else None
+            (_runtime.build_exception_field(exc_info, runtime) or None)
+            if _delivery.has_exception(exc_info)
+            else None
         )
         if isinstance(stack_info, str):
             stack = stack_info

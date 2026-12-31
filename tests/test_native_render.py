@@ -752,3 +752,33 @@ def test_console_keeps_natural_text_joiners_literal(codepoint: int) -> None:
     _runtime.flush()
     [line] = _runtime.drain_messages()
     assert f"natural{char}text" in line
+
+
+@pytest.mark.parametrize("structured", [False, True])
+@pytest.mark.parametrize("reject_truth_test", [False, True])
+def test_exception_instances_never_require_truth_testing(
+    structured: bool, reject_truth_test: bool
+) -> None:
+    class ApplicationError(Exception):
+        def __bool__(self) -> bool:
+            if reject_truth_test:
+                raise TypeError("no truth value")
+            return False
+
+    error = ApplicationError("original failure")
+    structguru.configure(target="memory", structured_exceptions=structured)
+    with pytest.raises(ApplicationError) as caught, structguru.logger.catch(reraise=True):
+        raise error
+    assert caught.value is error
+    structguru.logger.error("explicit", exc_info=error)
+    structguru.logger.opt(exception=error).error("opt")
+    structguru.logger.opt(exception=error).error("disabled", exc_info=False)
+    structguru.flush()
+    *records, disabled = [json.loads(line) for line in _runtime.drain_messages()]
+    assert len(records) == 3
+    assert "exception" not in disabled
+    for record in records:
+        if structured:
+            assert record["exception"]["message"] == "original failure"
+        else:
+            assert "ApplicationError: original failure" in record["exception"]

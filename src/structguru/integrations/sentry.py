@@ -19,6 +19,7 @@ import logging
 import sys
 from typing import Any
 
+from structguru._delivery import has_exception
 from structguru.redaction import REDACTED_MARKER_KEY
 
 try:
@@ -158,7 +159,7 @@ class SentryProcessor:
             scope.set_extra("structlog_event", payload)
 
             exc_info = event_dict.get("exc_info")
-            if exc_info:
+            if has_exception(exc_info):
                 if self.capture_raw_exceptions:
                     exc = _resolve_exception(exc_info)
                     if exc is not None:

@@ -37,6 +37,15 @@ def _hook_scope() -> Iterator[None]:
         _hook_depth.count -= 1
 
 
+def has_exception(exc_info: Any) -> bool:
+    """Recognize logging controls without asking an exception for its truth value."""
+    return (
+        exc_info is True
+        or isinstance(exc_info, BaseException)
+        or (isinstance(exc_info, tuple) and len(exc_info) == 3)
+    )
+
+
 def notify_metrics(
     method: str,
     message: str,
@@ -102,7 +111,7 @@ def notify_sentry(
             event_dict["exc_info"] = (
                 exc_info
                 if getattr(state.sentry_processor, "capture_raw_exceptions", False) is True
-                else bool(exc_info)
+                else has_exception(exc_info)
             )
         with _hook_scope():
             state.sentry_processor(None, method, event_dict)

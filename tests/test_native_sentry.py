@@ -384,3 +384,24 @@ def test_raw_capture_opt_in_attribute_failure_cannot_break_logging() -> None:
     structguru.logger.error("survives hook failure", exc_info=ValueError("example"))
     [line] = _drain_all()
     assert json.loads(line)["message"] == "survives hook failure"
+
+
+@pytest.mark.parametrize("raw", [False, True])
+def test_sentry_handles_exception_without_truth_testing(raw: bool) -> None:
+    from structguru.integrations.sentry import SentryProcessor
+
+    class ApplicationError(Exception):
+        def __bool__(self) -> bool:
+            raise TypeError("no truth value")
+
+    error = ApplicationError("example")
+    with patch("structguru.integrations.sentry._sentry_sdk") as sdk:
+        structguru.configure(
+            target="memory", sentry_processor=SentryProcessor(capture_raw_exceptions=raw)
+        )
+        structguru.logger.error("failed", exc_info=error)
+        if raw:
+            sdk.capture_exception.assert_called_once_with(error)
+        else:
+            sdk.capture_event.assert_called_once()
+            sdk.capture_exception.assert_not_called()

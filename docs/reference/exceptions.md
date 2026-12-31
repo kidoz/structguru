@@ -7,6 +7,10 @@ information: `logger.exception()`, `exc_info=` on a level method,
 `structured_exceptions=True`. Frame walking, locals, and `repr()` run in
 Python; the native renderer serializes the result and applies redaction.
 
+An exception instance is recognized by type. Its boolean value has no effect
+on capture, including when `logger.catch(reraise=True)` logs it and propagates
+the original exception. Pass `exc_info=False` to disable capture for a call.
+
 ## Settings
 
 | Setting | Default | Applies to | Effect |

@@ -56,7 +56,9 @@ pub(crate) fn submit_plain<'py>(
         Some(value) => value,
         None => opt_exception.clone(),
     };
-    if exception.is_truthy()? || enrich || !fused || !dispatcher.idle() {
+    // A BaseException can be false or reject truth testing entirely.
+    // Python resolves every explicit exception control, including False.
+    if !exception.is_none() || enrich || !fused || !dispatcher.idle() {
         return Ok(None);
     }
 
@@ -248,7 +250,7 @@ pub(crate) fn submit_stdlib<'py>(
     let extras = record_extras(record, standard_attrs)?;
     let controls = PyDict::new(py);
     let exception = record.getattr(pyo3::intern!(py, "exc_info"))?;
-    let has_exception = exception.is_truthy()?;
+    let has_exception = !exception.is_none();
     if has_exception {
         controls.set_item(pyo3::intern!(py, "exc_info"), exception)?;
     }

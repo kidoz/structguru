@@ -156,7 +156,7 @@ class StructguruHandler(logging.Handler):
             result = (
                 None
                 if (
-                    record.exc_info
+                    record.exc_info is not None
                     or record.stack_info
                     or type(_runtime._callable_dispatcher) is not _runtime._NATIVE_DISPATCHER_TYPE
                 )
@@ -219,7 +219,7 @@ class StructguruHandler(logging.Handler):
             if extras and target._bound:
                 extras = {**target._bound, **extras}
             controls = {}
-            if record.exc_info:
+            if record.exc_info is not None:
                 controls["exc_info"] = record.exc_info
             method = method_for_level_number(record.levelno)
             if method == "trace":
