@@ -32,8 +32,8 @@ caller thread
    +--> bounded writer queue --> writer thread (Rust) --> stdout, file, or both
    |
    |  only if configured, and only if the writer did not reject the record
-   +--> stream_sink.write(line) ......................... on the caller thread
    +--> callable queue --> delivery thread --> callable and logger.add() sinks
+   +--> stream_sink.write(line) ......................... on the caller thread
    +--> sentry_processor(redacted event) ................ on the caller thread
 ```
 
@@ -133,7 +133,7 @@ without a buffer or a process-wide lock.
 `callable_sinks` and the sinks added with `logger.add()`. Those sinks are
 Python code, and running them on the writer thread would make the writer
 depend on the interpreter. They get their own bounded queue instead, and one
-delivery thread at a time calls them in log order. That thread attaches to the
+delivery thread at a time calls them in callable queue order. It attaches to the
 interpreter for a batch of records at a time rather than once per record.
 While no callable sink is registered, this part of the path is skipped
 entirely.

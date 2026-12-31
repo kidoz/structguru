@@ -179,18 +179,9 @@ def render_and_enqueue(
             # overflow. No other destination receives it either.
             if outcome == _runtime._CLOSED:
                 return
-        # Every destination follows the native writer's outcome. A record the
-        # writer accepted just before a reconfiguration swapped the runtime still
-        # reaches the stream, the callable sinks (through the replacement queue
-        # generation, which delivers after its predecessors), and Sentry.
-        if runtime.stream_sink is not None and not _in_hook():
-            try:
-                with _hook_scope():
-                    runtime.stream_sink.write(line)
-            except Exception as exc:  # noqa: BLE001 - stream errors must never break logging
-                _runtime._note_stream_error(exc)
-        # A stopped dispatcher ignores the line, so callable sinks receive nothing
-        # once shutdown() has begun.
+        # Dispatch before the stream hook. A stream can log recursively,
+        # reconfigure, or change registrations. Its nested record must not
+        # overtake this one in the callable queue.
         _runtime._callable_dispatcher.enqueue(
             line,
             # A stdlib level may be any int; the dispatcher takes a 64-bit one.
@@ -198,7 +189,13 @@ def render_and_enqueue(
             overflow=runtime.overflow,
             configured=runtime.settings.callable_sinks or (),
         )
-        # Nor does Sentry, once shutdown() has disabled logging.
+        if runtime.stream_sink is not None and not _in_hook():
+            try:
+                with _hook_scope():
+                    runtime.stream_sink.write(line)
+            except Exception as exc:  # noqa: BLE001 - stream errors must never break logging
+                _runtime._note_stream_error(exc)
+        # Shutdown may have disabled logging inside the stream hook.
         if sentry_line is not None and _runtime.current_runtime() is not None:
             notify_sentry(
                 level,

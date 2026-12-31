@@ -78,7 +78,7 @@ reaches the later ones.
 | 4. Exception and stack capture | caller's thread | `structured_exceptions`, `exception_*` |
 | 5. OpenTelemetry fields, then the metric hook, both on the merged fields | caller's thread | `otel`, `metric_processor` |
 | 6. Redaction, rendering, enqueue to the writer | caller's thread (native) | `sensitive_*`, `pattern_replacement`, `format`, `colors`, `maxsize`, `overflow` |
-| 7. Stream sink write, callable-sink enqueue | caller's thread | `stream_sink`, `callable_sinks`, `logger.add()` |
+| 7. Callable-sink enqueue, then stream sink write | caller's thread | `stream_sink`, `callable_sinks`, `logger.add()` |
 | 8. Sentry hook | caller's thread | `sentry_processor` |
 | 9. Output | native writer thread; callable dispatch thread | `target`, `file_*`, `also_stdout` |
 

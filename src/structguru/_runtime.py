@@ -433,8 +433,8 @@ def configure(settings: Settings | None = None, **changes: Unpack[SettingsChange
 
     ``callable_sinks`` is a list of ``Callable[[str], None]`` invoked with each
     *rendered* line. They run on a dedicated daemon thread, one record at a time
-    and in log order, also across reconfiguration. Their queue is bounded
-    by ``callable_queue_maxsize``; ``overflow="block"`` applies backpressure when
+    in callable queue order, including across reconfiguration. The queue
+    is bounded by ``callable_queue_maxsize``; ``overflow="block"`` applies backpressure when
     full, while ``overflow="drop"`` drops and counts the callable delivery.
     Exceptions they raise are counted in ``callable_errors`` (see
     ``writer_metrics``) and reported by a rate-limited warning.

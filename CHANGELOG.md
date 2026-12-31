@@ -3,6 +3,14 @@
 All notable changes to this project are documented here. The format is based on
 Keep a Changelog, and this project adheres to Semantic Versioning.
 
+## [Unreleased]
+
+### Changed
+
+- Queue callable deliveries before invoking the synchronous stream. A nested
+  stream log follows its parent in both queues. Changes to `logger.add()`
+  registrations inside the stream apply to subsequent dispatches.
+
 ## [1.8.3] - 2026-12-12
 
 ### Added

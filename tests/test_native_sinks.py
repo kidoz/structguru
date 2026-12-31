@@ -907,3 +907,49 @@ def test_update_preserves_resolved_file_path(
     structguru.logger.info("explicit")
     structguru.flush()
     assert json.loads((other / "app.jsonl").read_text())["message"] == "explicit"
+
+
+@pytest.mark.parametrize("reconfigure", [False, True])
+def test_stream_nested_log_follows_outer_record_in_callable_queue(reconfigure: bool) -> None:
+    configured: list[str] = []
+    persistent: list[str] = []
+
+    class Stream:
+        def write(self, line: str) -> None:
+            if reconfigure:
+                structguru.update(service="next")
+            structguru.logger.info("inner")
+
+    structguru.configure(target="memory", stream_sink=Stream(), callable_sinks=[configured.append])
+    token = structguru.logger.add(persistent.append)
+    try:
+        structguru.logger.info("outer")
+        structguru.flush()
+        assert [json.loads(line)["message"] for line in configured] == ["outer", "inner"]
+        assert persistent == configured
+        if not reconfigure:
+            assert _runtime.drain_messages() == configured
+    finally:
+        structguru.logger.remove(token)
+
+
+def test_stream_registration_change_applies_to_nested_record() -> None:
+    before: list[str] = []
+    after: list[str] = []
+    log = structguru.Logger()
+
+    class Switch:
+        def write(self, line: str) -> None:
+            log.remove(original)
+            log.add(after.append)
+            log.info("nested")
+
+    structguru.configure(target="memory", stream_sink=Switch())
+    original = log.add(before.append)
+    try:
+        log.info("outer")
+        structguru.flush()
+        assert [json.loads(line)["message"] for line in before] == ["outer"]
+        assert [json.loads(line)["message"] for line in after] == ["nested"]
+    finally:
+        log.remove()

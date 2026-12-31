@@ -67,10 +67,10 @@ A record can have destinations besides the writer: a synchronous
 `stream_sink`, callable sinks, and a Sentry processor. They all follow the
 writer's decision about the record's lifecycle. A rejected record reaches none
 of them. A record the writer accepted just before a reconfiguration reaches
-the configured callbacks from that record's snapshot, even if a synchronous
-stream reconfigures logging before dispatch. The replacement queue delivers
-after its predecessors. Persistent `logger.add()` registrations are selected
-at dispatch time. Once `shutdown()` has begun, callable sinks and Sentry
+the configured callbacks from that record's snapshot. Persistent `logger.add()`
+registrations are selected when the caller queues the delivery, before the
+stream hook runs. A registration change inside that hook affects later
+dispatches. Once `shutdown()` has begun, callable sinks and Sentry
 receive nothing more.
 
 The reason is that a record should have one fate. Before 1.4.0, the stream
@@ -83,7 +83,7 @@ destinations only. The stream, the callable sinks, and Sentry still receive
 the record, and the callable queue applies its own bound and its own drop
 count.
 
-## Callable sinks: one thread, in log order
+## Callable sinks and delivery order
 
 Callable sinks, the functions passed as `callable_sinks` and the sinks added
 with `logger.add()`, are Python code, so they cannot run on the writer thread
@@ -91,7 +91,13 @@ without making it depend on the interpreter. They have their own bounded
 queue, 1024 records by default, governed by the same overflow policy, with its
 own `callable_dropped` counter.
 
-A single thread at a time calls them, in log order, and that remains true
+The caller queues the record before invoking `stream_sink.write()`. A message
+logged from that stream therefore follows the original in both queues. The
+callback may start before the stream writes. Concurrent producers can reach
+the native and callable queues in different orders, so there is no global
+ordering guarantee across destinations.
+
+One delivery thread at a time calls the sinks in callable queue order, even
 across `configure()`, `update()`, and `logger.add()`. Each reconfiguration
 starts a new queue generation, which accepts records immediately but begins
 delivering only after every earlier generation has finished or been
