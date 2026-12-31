@@ -27,6 +27,7 @@ from structguru._generation import _RuntimeState as _RuntimeState
 from structguru._native_dispatch import (
     CallableDispatcherProtocol,
     SubmissionLeaseProtocol,
+    in_callback,
     new_dispatcher,
 )
 from structguru._native_env import autoconfigure_from_env
@@ -817,6 +818,10 @@ def flush() -> None:
     guarantee — before asserting on output in a test, or at a checkpoint where
     losing buffered records would matter.
 
+    Inside a callable sink, this drains only the native writers. A hook that
+    flushes during submission skips its own submissions and any hooks already
+    waiting for submissions to finish.
+
     A sink that makes no progress for ``_CALLABLE_STALL_TIMEOUT`` is abandoned
     with a warning rather than blocking the caller forever. That warning does
     not wait on stderr, so a full pipe shared by stdout and stderr cannot keep
@@ -830,8 +835,9 @@ def flush() -> None:
         return
     writers = _flush_writers()
     # First close the gap between native acceptance and secondary-destination
-    # submission. Reentrant stream/Sentry calls exclude their own active lease.
-    stalled = _wait_for_submissions(_CALLABLE_STALL_TIMEOUT)
+    # submission. A sink callback cannot wait for producers that may need
+    # that very callback to finish before they can enqueue or flush.
+    stalled = 0 if in_callback() else _wait_for_submissions(_CALLABLE_STALL_TIMEOUT)
     if stalled:
         _warn(
             f"structguru flush stopped waiting for {stalled} log submission(s) after "

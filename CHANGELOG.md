@@ -11,6 +11,11 @@ Keep a Changelog, and this project adheres to Semantic Versioning.
   stream log follows its parent in both queues. Changes to `logger.add()`
   registrations inside the stream apply to subsequent dispatches.
 
+### Fixed
+
+- Prevent concurrent hooks calling `flush()` from waiting on each other.
+  A sink callback can flush native output without blocking its own producers.
+
 ## [1.8.3] - 2026-12-12
 
 ### Added

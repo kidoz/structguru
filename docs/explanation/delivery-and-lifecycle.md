@@ -189,8 +189,11 @@ hide a previous writer that is still draining.
 "Before the call" matters. Submission leases and callable producer leases have
 monotonically increasing identities, so work that starts later neither satisfies
 nor prolongs an earlier flush. A reentrant `flush()` from conversion, a stream,
-or a Sentry hook excludes the submission currently running on that thread
-instead of waiting for itself. A submission that makes no progress for 10 seconds produces a bounded
+or a Sentry hook excludes its own submissions and those of hooks already
+waiting at the barrier. This prevents a cycle while an ordinary external
+`flush()` still covers both hooks. Inside a sink callback, `flush()` drains the
+native writers only, since producers may need the callback to return before
+they can finish queueing. A submission stalled for 10 seconds produces a bounded
 warning and stops blocking the flush. Inherited leases are reset in a forked
 child. Until 1.3.0, a flush waited for the queue to become empty, a moment that
 never arrives while other threads refill the queue faster than the sink drains

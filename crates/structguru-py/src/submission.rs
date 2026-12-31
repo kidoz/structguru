@@ -14,6 +14,8 @@ use std::time::{Duration, Instant};
 struct State {
     next: u64,
     active: Vec<(u64, ThreadId)>,
+    // Only reentrant barriers participate in the wait graph.
+    waiting: Vec<ThreadId>,
 }
 
 struct SharedState {
@@ -113,10 +115,21 @@ impl Submissions {
         let shared = self.shared();
         let own = std::thread::current().id();
         let mut state = shared.state.lock().unwrap_or_else(|p| p.into_inner());
+        // A hook cannot finish its submission until its flush returns. Never
+        // add a reverse edge to a thread already waiting here. Normal callers
+        // still cover all submissions, including those running a nested flush.
+        let reentrant = state.active.iter().any(|(_, owner)| *owner == own);
+        let excluded = if reentrant {
+            let peers = state.waiting.clone();
+            state.waiting.push(own);
+            peers
+        } else {
+            Vec::new()
+        };
         let pending = |s: &State| {
             s.active
                 .iter()
-                .filter(|(id, owner)| *id < target && *owner != own)
+                .filter(|(id, owner)| *id < target && *owner != own && !excluded.contains(owner))
                 .count()
         };
         let mut previous = pending(&state);
@@ -124,7 +137,7 @@ impl Submissions {
         while previous > 0 {
             let left = timeout.saturating_sub(progress.elapsed());
             if left.is_zero() {
-                return previous;
+                break;
             }
             state = shared
                 .changed
@@ -137,7 +150,10 @@ impl Submissions {
             }
             previous = remaining;
         }
-        0
+        if reentrant {
+            state.waiting.retain(|owner| *owner != own);
+        }
+        previous
     }
 
     pub(crate) fn fork_child(&self) {
@@ -146,6 +162,7 @@ impl Submissions {
         let next = surviving.iter().max().map_or(0, |id| id + 1);
         let replacement = SharedState::new(State {
             next,
+            waiting: Vec::new(),
             active: surviving.into_iter().map(|id| (id, owner)).collect(),
         });
         let replacement = Arc::into_raw(Arc::new(replacement)).cast_mut();

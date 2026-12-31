@@ -1340,3 +1340,97 @@ def test_fork_inside_stream_preserves_surviving_submission_leases() -> None:
     )
     assert result.returncode == 0, result.stderr
     assert "stream sink write failed" not in result.stderr
+
+
+@pytest.mark.parametrize("destination", ["stream", "sentry"])
+def test_concurrent_reentrant_flushes_make_progress(
+    destination: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    barrier = threading.Barrier(3, timeout=3)
+    completed: list[str] = []
+    diagnostics: list[str] = []
+
+    def flush_inside_hook(message: str) -> None:
+        barrier.wait()
+        structguru.flush()
+        completed.append(message)
+
+    class Stream:
+        def write(self, line: str) -> None:
+            flush_inside_hook(json.loads(line)["message"])
+
+    def sentry(_logger: object, _method: str, event: dict) -> None:
+        flush_inside_hook(event["event"])
+
+    monkeypatch.setattr(_runtime, "_CALLABLE_STALL_TIMEOUT", 0.5)
+    monkeypatch.setattr(_runtime, "_warn", lambda msg, **kw: diagnostics.append(msg))
+    structguru.configure(
+        target="memory",
+        stream_sink=Stream() if destination == "stream" else None,
+        sentry_processor=sentry if destination == "sentry" else None,
+    )
+    threads = [
+        threading.Thread(target=structguru.logger.info, args=(msg,), daemon=True)
+        for msg in ("a", "b", "c")
+    ]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(4)
+        assert not thread.is_alive()
+    structguru.flush()
+    assert diagnostics == []
+    assert sorted(completed) == ["a", "b", "c"]
+    assert sorted(json.loads(line)["message"] for line in _runtime.drain_messages()) == sorted(
+        completed
+    )
+
+
+def test_reentrant_flush_still_waits_for_unrelated_submission() -> None:
+    entered, release = threading.Event(), threading.Event()
+
+    def hold_lease() -> None:
+        lease = _runtime._begin_submission()
+        try:
+            entered.set()
+            release.wait(3)
+        finally:
+            _runtime._end_submission(lease)
+
+    thread = threading.Thread(target=hold_lease, daemon=True)
+    thread.start()
+    lease = _runtime._begin_submission()
+    try:
+        assert entered.wait(1)
+        assert _runtime._wait_for_submissions(0.05) == 1
+    finally:
+        _runtime._end_submission(lease)
+        release.set()
+        thread.join(3)
+    assert _runtime._wait_for_submissions(0.05) == 0
+
+
+def test_stream_and_callable_can_flush_same_record(monkeypatch: pytest.MonkeyPatch) -> None:
+    entered = threading.Barrier(2, timeout=2)
+    completed: list[str] = []
+    diagnostics: list[str] = []
+
+    def callback(line: str) -> None:
+        entered.wait()
+        structguru.flush()
+        completed.append("callback")
+
+    class Stream:
+        def write(self, line: str) -> None:
+            entered.wait()
+            structguru.flush()
+            completed.append("stream")
+
+    monkeypatch.setattr(_runtime, "_CALLABLE_STALL_TIMEOUT", 0.5)
+    monkeypatch.setattr(_runtime, "_warn", lambda msg, **kw: diagnostics.append(msg))
+    structguru.configure(target="memory", stream_sink=Stream(), callable_sinks=[callback])
+    structguru.logger.info("shared")
+    structguru.flush()
+    assert diagnostics == []
+    assert completed == ["callback", "stream"]
+    assert len(_runtime.drain_messages()) == 1
