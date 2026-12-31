@@ -1432,3 +1432,46 @@ def test_stalled_diagnostic_releases_caller(monkeypatch: pytest.MonkeyPatch) -> 
     finally:
         release.set()
     assert finished.wait(1)
+
+
+@pytest.mark.skipif(not hasattr(os, "fork"), reason="requires POSIX fork")
+def test_child_restarts_stream_and_queue_warning_counters() -> None:
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            textwrap.dedent("""
+                import os, warnings
+                import structguru as sg
+                from structguru import _runtime
+
+                class Broken:
+                    def write(self, line):
+                        raise OSError("synthetic")
+
+                sg.configure(target="null", stream_sink=Broken())
+                def first_failures():
+                    with warnings.catch_warnings(record=True) as caught:
+                        warnings.simplefilter("always")
+                        sg.logger.info("record")
+                        _runtime._note_drop()
+                        assert sg.writer_metrics()["stream_errors"] == 1
+                        assert any("stream sink write failed 1" in str(w.message) for w in caught)
+                        assert any("dropped 1 record" in str(w.message) for w in caught)
+
+                first_failures()
+                pid = os.fork()
+                if pid == 0:
+                    assert sg.writer_metrics()["stream_errors"] == 0
+                    first_failures()
+                    sg.shutdown()
+                    os._exit(0)
+                assert os.waitstatus_to_exitcode(os.waitpid(pid, 0)[1]) == 0
+                assert sg.writer_metrics()["stream_errors"] == 1
+            """),
+        ],
+        capture_output=True,
+        text=True,
+        timeout=8,
+    )
+    assert result.returncode == 0, result.stderr

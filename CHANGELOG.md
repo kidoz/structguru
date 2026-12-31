@@ -21,6 +21,7 @@ Keep a Changelog, and this project adheres to Semantic Versioning.
   native and enriched calls, excluding controls and overridden values.
 - Keep the request ID and emit one summary for Flask responses replaced by
   later `after_request` hooks.
+- Restart stream-error and queue-drop warning counters after fork.
 
 ## [1.8.3] - 2026-12-12
 

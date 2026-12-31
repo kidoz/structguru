@@ -56,7 +56,7 @@ configuration. Adding or removing a sink keeps them.
 
 | Key | Type | Meaning |
 |---|---|---|
-| `stream_errors` | `int` | `write()` calls on `Settings.stream_sink` that raised. Those lines still reached the native destinations. Cumulative for the process; not reset by `configure()`. |
+| `stream_errors` | `int` | `write()` calls on `Settings.stream_sink` that raised. Those lines still reached the native destinations. Survives `configure()` and starts at zero in a forked child. |
 
 ### Filters
 

@@ -273,7 +273,8 @@ may have left locked:
   registrations. Deliveries queued in the parent are not repeated in the
   child.
 - It starts fresh sampling and rate-limit counters and empty rate-limit
-  windows. Record and context size counters also start at zero.
+  windows. Record and context size counters also start at zero. The first
+  stream failure and first queue drop in the child each get their own warning.
 - It resets `lifecycle_metrics()` to zero for the new process.
 - It publishes the fresh runtime before running deferred sink finalizers, which
   may themselves log or reconfigure.

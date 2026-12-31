@@ -632,6 +632,7 @@ def _after_in_child() -> None:
     """Respawn the writer in the child: its worker thread did not survive fork."""
     global _runtime, _state_lock, _drop_lock, _lifecycle_rejected, _callable_dispatcher
     global _lifecycle_generation, _runtime_pid, _retiring_writers
+    global _drop_count, _stream_error_count
     if _runtime_pid == os.getpid():
         return
     state = _runtime
@@ -641,6 +642,7 @@ def _after_in_child() -> None:
     _state_lock = threading.Lock()
     _drop_lock = threading.Lock()
     _lifecycle_rejected = 0
+    _drop_count = _stream_error_count = 0
     for retiring in _retiring_writers:
         retiring.abandon()
     _retiring_writers = []
