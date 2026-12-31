@@ -469,3 +469,42 @@ def test_failing_later_after_request_hook_logs_one_summary_with_the_final_status
     assert summary["status_code"] == 500
     assert summary["request_id"] == "rid-after"
     assert get_contextvars() == {}
+
+
+@pytest.mark.parametrize("streamed", [False, True])
+@pytest.mark.parametrize("signals", [False, True])
+def test_replaced_response_gets_request_id_and_one_final_summary(
+    streamed: bool, signals: bool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    buf = io.StringIO()
+    structguru.configure(target="null", stream_sink=buf)
+    app = flask.Flask(__name__)
+    if not signals:
+        from flask import signals as flask_signals
+
+        def unavailable(*args: object, **kwargs: object) -> None:
+            raise RuntimeError("no signal support")
+
+        monkeypatch.setattr(flask_signals.request_finished, "connect", unavailable)
+
+    def body():
+        yield get_contextvars()["request_id"]
+
+    @app.after_request
+    def replace_response(response: flask.Response) -> flask.Response:
+        return flask.Response(body() if streamed else "final", status=202)
+
+    setup_flask_logging(app)
+
+    @app.get("/")
+    def original() -> flask.Response:
+        return flask.Response(iter(["discarded"]))
+
+    response = app.test_client().get("/", headers={"X-Request-ID": "rid-final"})
+    assert response.headers["X-Request-ID"] == "rid-final"
+    assert response.get_data() == (b"rid-final" if streamed else b"final")
+    response.close()
+    [summary] = _records(buf)
+    assert summary["status_code"] == 202
+    assert summary["request_id"] == "rid-final"
+    assert get_contextvars() == {}

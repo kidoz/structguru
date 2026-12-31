@@ -19,6 +19,8 @@ Keep a Changelog, and this project adheres to Semantic Versioning.
   including in `logger.catch()` and Sentry capture.
 - Apply record conversion limits to the merged fields consistently across
   native and enriched calls, excluding controls and overridden values.
+- Keep the request ID and emit one summary for Flask responses replaced by
+  later `after_request` hooks.
 
 ## [1.8.3] - 2026-12-12
 

@@ -26,9 +26,9 @@ and an extension's `init_app` both set it up. The first call's options stay.
 | Hook | Position | Action |
 |---|---|---|
 | `before_request` | First application-level hook, also ahead of hooks registered earlier | Clears the context and binds the context fields. |
-| `after_request` | Registered at setup | Sets the response header; wraps a streamed body. |
+| `after_request` | Registered at setup | Sets the response header. Without signal support, runs last and finalizes the response. |
 | `teardown_request` | Runs after every other application-level teardown hook | Logs any pending non-streamed summary and restores the enclosing context. |
-| `request_finished` signal | Connected for this application (Flask 2.3+, or earlier with blinker) | Logs the summary of a non-streamed response. |
+| `request_finished` signal | Connected for this application (Flask 2.3+, or earlier with blinker) | Sets the final response header and wraps the final stream or logs the summary. |
 
 Nested requests have separate IDs and summaries. When an inner request ends,
 the outer request resumes with its bound fields.
@@ -49,6 +49,10 @@ request. A `before_request` hook that ends the request early (a `401`, a
 The response header `request_id_header` is set to the request ID, replacing
 any value the application set, on every response that passes through
 `after_request`.
+
+If a later `after_request` hook returns a replacement response, the replacement
+gets the request ID. Its status and body determine the summary. A discarded
+stream never needs to be consumed for the summary to appear.
 
 ## Request summary
 

@@ -63,11 +63,10 @@ def setup_flask_logging(
     testing, or debug mode) the summary is logged from the teardown hook as
     ``Request failed``.
 
-    Every request logs exactly one summary. A non-streamed summary waits until
-    Flask has finalized the response (``request_finished``), so when a later
-    ``after_request`` hook fails and Flask answers with a 500 instead, the
-    summary reports the 500. Without signal support (Flask before 2.3 without
-    blinker) it is logged when the response is returned.
+    Every request logs exactly one summary. The final response determines
+    the status and which body to wrap, even when another Flask hook replaces
+    the response or Flask handles a hook failure with a 500. Without signal support
+    (Flask before 2.3 without blinker), the last response hook finalizes it.
 
     Calling it again for the same application does nothing, as when an app
     factory and an extension's ``init_app`` both set it up.
@@ -101,22 +100,45 @@ def setup_flask_logging(
     hooks.remove(_bind_request_context)
     hooks.insert(0, _bind_request_context)
 
-    def _finalize(summary: _Summary, status_code: int) -> None:
-        """Log the summary of a finalized, non-streamed response once."""
+    def _finalize(summary: _Summary, response: Any) -> None:
+        """Track only the final response, after other hooks can replace the body."""
+        from werkzeug.wsgi import ClosingIterator
+
         if summary.finished:
             return
         summary.finished = True
-        if summary.stream is None and not summary.logged:
+        response.headers[request_id_header] = summary.request_id
+        # Wrap bodies produced lazily by application code. Bodies handed to the
+        # server untouched (send_file) run no application code, and Werkzeug's
+        # own ClosingIterator bodies (HTTPException responses such as 404/500,
+        # WSGI apps returned by views) are already rendered; both are
+        # summarized when the response is finalized, as are non-streamed ones.
+        if (
+            response.is_streamed
+            and not response.direct_passthrough
+            and not isinstance(response.response, ClosingIterator)
+        ):
+
+            def _finish(error: BaseException | None) -> None:
+                if summary.logged:
+                    return
+                summary.logged = True
+                if log_request:
+                    _log_summary(log, summary.start_time, response.status_code, error)
+
+            state = StreamState(get_contextvars(), _finish)
+            response.response = ContextBoundIterator(response.response, state)
+        else:
             summary.logged = True
             if log_request:
-                _log_summary(log, summary.start_time, status_code, None)
+                _log_summary(log, summary.start_time, response.status_code, None)
 
     def _on_request_finished(sender: Any, response: Any, **extra: Any) -> None:
         from flask import request
 
         summary: _Summary | None = request.environ.get("structguru.summary")
         if summary is not None:
-            _finalize(summary, response.status_code)
+            _finalize(summary, response)
 
     try:
         from flask.signals import request_finished
@@ -132,44 +154,21 @@ def setup_flask_logging(
     @app.after_request  # type: ignore[untyped-decorator]
     def _log_response(response: Any) -> Any:
         from flask import request
-        from werkzeug.wsgi import ClosingIterator
 
         summary: _Summary | None = request.environ.get("structguru.summary")
         if summary is None:
             return response
         response.headers[request_id_header] = summary.request_id
-        if summary.finished:
-            return response
-        # When a later after_request hook fails, Flask processes a 500 response
-        # instead and runs this hook again: the new response supersedes this
-        # one, including a streamed body wrapped here that is never sent.
-        summary.stream = None
-
-        # Wrap bodies produced lazily by application code. Bodies handed to the
-        # server untouched (send_file) run no application code, and Werkzeug's
-        # own ClosingIterator bodies (HTTPException responses such as 404/500,
-        # WSGI apps returned by views) are already rendered; both are
-        # summarized when the response is finalized, as are non-streamed ones.
-        if (
-            response.is_streamed
-            and not response.direct_passthrough
-            and not isinstance(response.response, ClosingIterator)
-        ):
-            current = summary
-
-            def _finish(error: BaseException | None) -> None:
-                if current.stream is not state or current.logged:
-                    return
-                current.logged = True
-                if log_request:
-                    _log_summary(log, current.start_time, response.status_code, error)
-
-            state = StreamState(get_contextvars(), _finish)
-            summary.stream = state
-            response.response = ContextBoundIterator(response.response, state)
-        elif finalize_on_return:
-            _finalize(summary, response.status_code)
+        if finalize_on_return:
+            _finalize(summary, response)
         return response
+
+    if finalize_on_return:
+        # Without a signal this hook must run last. Flask calls hooks in
+        # reverse order, including ones registered before setup.
+        response_hooks = app.after_request_funcs[None]
+        response_hooks.remove(_log_response)
+        response_hooks.insert(0, _log_response)
 
     def _clear_context(exc: BaseException | None = None) -> None:
         from flask import request
@@ -201,14 +200,12 @@ def setup_flask_logging(
 class _Summary:
     """State owned by one request until its final response and teardown."""
 
-    __slots__ = ("finished", "logged", "outer_context", "request_id", "start_time", "stream")
+    __slots__ = ("finished", "logged", "outer_context", "request_id", "start_time")
 
     def __init__(self, request_id: str, outer_context: dict[str, Any]) -> None:
         self.start_time = time.perf_counter()
         self.request_id = request_id
         self.outer_context = outer_context
-        #: The current response's streamed body, which logs its own summary.
-        self.stream: StreamState | None = None
         #: Flask finalized a response (``request_finished`` or its fallback).
         self.finished = False
         #: A summary line was logged (or suppressed by ``log_request=False``).
