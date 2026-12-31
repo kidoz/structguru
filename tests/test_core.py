@@ -23,14 +23,10 @@ from typing import Any
 import pytest
 from conftest import configure
 
-from structguru import _formatting, _runtime, core
+from structguru import _formatting, _handlers, _runtime
 from structguru._formatting import _warn_format_failure
-from structguru.core import (
-    Logger,
-    _CallableHandler,
-    _make_handler,
-    _safe_format,
-)
+from structguru._handlers import _CallableHandler, _make_handler
+from structguru.core import Logger, _safe_format
 
 
 @contextmanager
@@ -500,7 +496,7 @@ class TestRawStdlibDelivery:
         log = Logger()
         received: list[str] = []
         handler_id = log.add(received.append)
-        relay = core._root_relays[log._handlers[handler_id]]
+        relay = _handlers._root_relays[log._handlers[handler_id]]
         log.remove(handler_id)
         record = logging.LogRecord("third_party", logging.WARNING, "", 0, "late", (), None)
         assert relay.handle(record) is False
@@ -801,9 +797,9 @@ class TestLoggerAddRemove:
             assert handler.messages == ["first", "second"]
             assert handler.close_calls == 0
         finally:
-            if handler.second_id is not None and handler.second_id in core._sinks:
+            if handler.second_id is not None and handler.second_id in _handlers._sinks:
                 log.remove(handler.second_id)
-            elif handler.first_id in core._sinks:
+            elif handler.first_id in _handlers._sinks:
                 log.remove(handler.first_id)
         assert handler.close_calls == 1
 
@@ -840,9 +836,9 @@ class TestLoggerAddRemove:
             assert handler.messages == ["first", "second"]
             assert handler.close_calls == 0
         finally:
-            if handler.second_id is not None and handler.second_id in core._sinks:
+            if handler.second_id is not None and handler.second_id in _handlers._sinks:
                 log.remove(handler.second_id)
-            elif handler.first_id in core._sinks:
+            elif handler.first_id in _handlers._sinks:
                 log.remove(handler.first_id)
         assert handler.close_calls == 1
 
@@ -876,7 +872,7 @@ class TestLoggerAddRemove:
             assert handler.close_calls == 1
             finalizers[0]()
             assert handler.close_calls == 1
-            assert handler not in core._handler_owners
+            assert handler not in _handlers._handler_owners
 
     def test_close_error_rejects_reentrant_add_and_releases_ownership(self) -> None:
         _runtime.configure(target="null")
@@ -913,13 +909,13 @@ class TestLoggerAddRemove:
         assert handler.readd_errors == [
             "logging handler is being closed; add it again after close completes"
         ]
-        assert handler not in core._handler_owners
+        assert handler not in _handlers._handler_owners
 
         second_id = log.add(handler)
         log.remove(second_id)
         assert handler.close_calls == 2
         assert len(handler.readd_errors) == 2
-        assert handler not in core._handler_owners
+        assert handler not in _handlers._handler_owners
 
     def test_after_fork_reconciles_retired_generations_and_locks(
         self, monkeypatch: pytest.MonkeyPatch
@@ -940,18 +936,18 @@ class TestLoggerAddRemove:
         handler = TrackingHandler()
         with _deferred_native_removal(monkeypatch) as finalizers:
             first_id = log.add(handler)
-            first_relay = core._root_relays[handler]
+            first_relay = _handlers._root_relays[handler]
             log.remove(first_id)
             first_relay._raw_retired = False
             first_relay._active = 1
             second_id = log.add(handler)
-            stale_lock = core._root_attach_lock
+            stale_lock = _handlers._root_attach_lock
             stale_lock.acquire()
 
-            core._after_fork()
+            _handlers._after_fork()
 
-            assert core._root_attach_lock is not stale_lock
-            assert not core._root_attach_lock.locked()
+            assert _handlers._root_attach_lock is not stale_lock
+            assert not _handlers._root_attach_lock.locked()
             assert first_relay._active == 0
             assert first_relay._raw_retired
             finalizers[0]()
@@ -959,7 +955,7 @@ class TestLoggerAddRemove:
             log.remove(second_id)
             finalizers[1]()
             assert handler.close_calls == 1
-            assert handler not in core._handler_owners
+            assert handler not in _handlers._handler_owners
 
     @pytest.mark.skipif(os.name != "posix", reason="Unix permission bits only")
     def test_path_sink_is_created_owner_only(self, tmp_path: Path) -> None:
@@ -1526,7 +1522,7 @@ def test_duplicate_handler_is_rejected_without_disturbing_original_sink(bridge: 
         other.remove()
     assert "raw remains" in buffer.getvalue()
     assert "native remains" in buffer.getvalue()
-    assert handler_id not in core._sinks
+    assert handler_id not in _handlers._sinks
     # A completed removal releases ownership, so this handler can be reused.
     reused = other.add(handler)
     other.remove(reused)
@@ -1543,11 +1539,11 @@ def test_failed_native_sink_registration_releases_root_ownership(
         raise RuntimeError("registration failed")
 
     with monkeypatch.context() as patch:
-        patch.setattr(core, "_make_handler", lambda sink: handler)
+        patch.setattr(_handlers, "_make_handler", lambda sink: handler)
         patch.setattr(_runtime, "add_callable_sink", fail)
         with pytest.raises(RuntimeError, match="registration failed"):
             log.add(tmp_path / "rollback.log" if owned else handler)
-    assert handler not in core._root_relays
+    assert handler not in _handlers._root_relays
     assert log._handlers == {}
     if owned:
         assert handler.stream is None
@@ -1572,10 +1568,10 @@ class TestAddLevelValidation:
     @pytest.mark.parametrize("level", ["TYPO", -1, True, 2.5])
     def test_invalid_levels_raise_before_registering(self, level: object) -> None:
         log = Logger()
-        before = dict(core._sinks)
+        before = dict(_handlers._sinks)
         with pytest.raises(ValueError, match="level must be"):
             log.add(io.StringIO(), level=level)  # type: ignore[arg-type]
-        assert core._sinks == before
+        assert _handlers._sinks == before
         assert log._handlers == {}
 
 

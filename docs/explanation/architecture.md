@@ -141,6 +141,17 @@ entirely.
 The extension declares that it does not rely on the GIL, so importing it on a
 free-threaded CPython build does not switch the GIL back on.
 
+## Where the code lives
+
+| Responsibility | Implementation |
+|---|---|
+| Logger API and sink registration | `core.py` delegates handler ownership and root relays to `_handlers.py`. |
+| Runtime lifecycle | `_runtime.py` publishes and retires snapshots built in `_generation.py`. |
+| Record submission | `pipeline.rs` handles ordinary calls. `_delivery.py` coordinates hooks and secondary destinations. Both use `submission.rs` for flush barriers. |
+| Rendering | `render.rs` assembles JSON. `render/console.rs` handles console output. Both use `render/redaction.rs`. |
+| Native writer | `worker.rs` owns the queue and worker lifetime. `worker/delivery.rs` drains it into the destinations in `worker/sinks.rs` and `worker/file.rs`. |
+| Callable sinks | `dispatch.rs` manages registrations. `dispatch/channel.rs` owns the bounded queue, delivery worker and generation order. |
+
 ## One snapshot per call
 
 The active configuration is an immutable snapshot: the writer, the compiled

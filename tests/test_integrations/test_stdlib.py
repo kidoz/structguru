@@ -12,7 +12,7 @@ from contextlib import contextmanager
 
 import pytest
 
-from structguru import _runtime, core
+from structguru import _handlers, _runtime
 from structguru.core import Logger
 from structguru.integrations.stdlib import (
     StructguruHandler,
@@ -251,7 +251,7 @@ def test_bridge_uninstall_cannot_reattach_removed_sink(
     log = Logger()
     token = log.add(received.append)
     handler = log._handlers[token]
-    relay = core._root_relays[handler]
+    relay = _handlers._root_relays[handler]
     bridge = install_stdlib_bridge()
     root = logging.getLogger()
     original_add = root.addHandler
@@ -1247,7 +1247,7 @@ def test_logger_policy_snapshots_take_bridge_lock_before_logging_lock(
 def test_root_attachment_takes_logging_lock_before_its_condition(
     clean_root: None, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    condition = core._root_attach_condition
+    condition = _handlers._root_attach_condition
 
     @contextmanager
     def checked_condition() -> Iterator[None]:
@@ -1259,24 +1259,24 @@ def test_root_attachment_takes_logging_lock_before_its_condition(
     relay = None
     try:
         with monkeypatch.context() as patch:
-            patch.setattr(core, "_root_attach_condition", checked_condition())
-            relay = core._attach_to_root(handler, logging.INFO)
+            patch.setattr(_handlers, "_root_attach_condition", checked_condition())
+            relay = _handlers._attach_to_root(handler, logging.INFO)
         for active in (True, False):
             with monkeypatch.context() as patch:
-                patch.setattr(core, "_root_attach_condition", checked_condition())
-                core._set_stdlib_bridge_active(active)
+                patch.setattr(_handlers, "_root_attach_condition", checked_condition())
+                _handlers._set_stdlib_bridge_active(active)
         # Retirement also uses the condition, after releasing logging._lock.
         # Keep that separate from the attachment lock-order assertion.
         with monkeypatch.context() as patch:
-            patch.setattr(core, "_root_attach_condition", checked_condition())
-            patch.setattr(core, "_retire_handler_generation", lambda *args, **kwargs: None)
-            core._detach_from_root(relay)
+            patch.setattr(_handlers, "_root_attach_condition", checked_condition())
+            patch.setattr(_handlers, "_retire_handler_generation", lambda *args, **kwargs: None)
+            _handlers._detach_from_root(relay)
     finally:
         if relay is not None:
-            core._detach_from_root(relay)
-            core._retire_handler_generation(relay, raw=True)
-            core._retire_handler_generation(relay, raw=False)
-        core._set_stdlib_bridge_active(False)
+            _handlers._detach_from_root(relay)
+            _handlers._retire_handler_generation(relay, raw=True)
+            _handlers._retire_handler_generation(relay, raw=False)
+        _handlers._set_stdlib_bridge_active(False)
 
 
 def test_bridge_failure_diagnostic_omits_record_and_exception_text(

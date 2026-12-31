@@ -19,7 +19,7 @@ _ambient = [name for name in os.environ if name == "LOG_LEVEL" or name.startswit
 for _name in _ambient:
     del os.environ[_name]
 
-from structguru import _runtime, core  # noqa: E402
+from structguru import _handlers, _runtime  # noqa: E402
 from structguru.integrations import stdlib as stdlib_integration  # noqa: E402
 from structguru.integrations.stdlib import (  # noqa: E402
     StructguruHandler,
@@ -79,7 +79,7 @@ def _reset_logging(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
             logger.disabled = disabled
         # A test that installs the stdlib bridge without uninstalling would
         # otherwise leave root attachment suspended for every later test.
-        core._set_stdlib_bridge_active(False)
+        _handlers._set_stdlib_bridge_active(False)
         _runtime.shutdown()
         # Likewise a sink left registered in the dispatcher: every later test
         # would deliver to it. Failing here names the test that left it.

@@ -31,9 +31,10 @@ from typing import Any
 from structguru import _runtime
 from structguru._contextvars import _ctx
 from structguru._diagnostics import write_diagnostic
+from structguru._handlers import _set_stdlib_bridge_active
 from structguru._levels import method_for_level_number
 from structguru.config import _to_logging_level
-from structguru.core import Logger, _safe_format, _set_stdlib_bridge_active
+from structguru.core import Logger, _safe_format
 from structguru.integrations._stdlib_env import (
     optional_bool_from_env,
     stdlib_bridge_config_from_env,

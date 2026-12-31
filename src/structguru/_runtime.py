@@ -1,6 +1,5 @@
 """Native extension access and logging runtime configuration.
 
-Also owns the native render/enqueue path used by ``structguru.core.Logger``.
 Use ``configure`` to customize rendering, filtering, and sinks. Structured
 fields are redacted and rendered in Rust, then handed to a background writer
 thread for off-thread I/O.
@@ -11,13 +10,11 @@ from __future__ import annotations
 import atexit
 import importlib
 import io
-import json
 import os
 import sys
 import threading
 import traceback
-from collections.abc import Callable, Iterator
-from contextlib import contextmanager
+from collections.abc import Callable
 from dataclasses import replace
 from types import TracebackType
 from typing import Any, Unpack, cast
@@ -27,14 +24,13 @@ from structguru._diagnostics import _warn_from_native as _warn_from_native
 from structguru._diagnostics import write_diagnostic
 from structguru._generation import _NativeWriter, _RustModule, build_generation
 from structguru._generation import _RuntimeState as _RuntimeState
-from structguru._levels import METHOD_LEVELS
 from structguru._native_dispatch import (
     CallableDispatcherProtocol,
     SubmissionLeaseProtocol,
     new_dispatcher,
 )
 from structguru._native_env import autoconfigure_from_env
-from structguru.settings import _MAX_LEVELNO, Settings, SettingsChanges, _level_number
+from structguru.settings import Settings, SettingsChanges, _level_number
 
 # Outcome codes of the writer's fused ``log`` entry points (``Outcome`` in the
 # extension): accepted, dropped by a full queue, rejected by a closed writer.
@@ -79,10 +75,6 @@ _lifecycle_generation = 0
 
 _callable_dispatcher: CallableDispatcherProtocol = new_dispatcher()
 _NATIVE_DISPATCHER_TYPE = type(_callable_dispatcher)
-# Synchronous stream sink: when set (via configure(stream_sink=...)), rendered
-# lines are written to this stream synchronously on the caller's thread IN
-# ADDITION to the Rust writer, so logger output is available on the configured
-# stream immediately after the call (no flush needed).
 _hooks_registered = False
 _drop_count = 0
 _stream_error_count = 0
@@ -211,103 +203,6 @@ def remove_callable_sink(token: int, *, finalizer: Callable[[], None] | None = N
     )
     _note_abandoned(abandoned)
     return removed
-
-
-_hook_depth = threading.local()
-
-
-def _in_hook() -> bool:
-    """Return whether this thread is running a metric, Sentry, or stream hook."""
-    return getattr(_hook_depth, "count", 0) > 0
-
-
-@contextmanager
-def _hook_scope() -> Iterator[None]:
-    """Run a logging hook that may itself log.
-
-    A metric, Sentry, or stream hook that logs would re-enter the slow path
-    for its own record, and so on up to the recursion limit, writing a record
-    each time with no diagnostic. A record logged inside a hook skips the
-    hooks, as one logged inside a callable sink skips callable delivery.
-    """
-    _hook_depth.count = getattr(_hook_depth, "count", 0) + 1
-    try:
-        yield
-    finally:
-        _hook_depth.count -= 1
-
-
-def notify_metrics(
-    method: str,
-    message: str,
-    fields: dict[str, Any],
-    runtime: _RuntimeState | None = None,
-) -> None:
-    """Invoke the configured metric processor for a kept record.
-
-    Called on the caller's thread (never the writer thread) with a
-    pre-``EventRenamer``-shaped event dict, matching what ``MetricProcessor``
-    sees on the standard path. The message always occupies ``"event"``, as in
-    ``notify_sentry``: a user field by that name renders natively but must
-    not change which metrics fire. No-op when no processor is configured, or
-    for a record logged inside a hook; hook errors are swallowed — metrics
-    must never break logging.
-    """
-    state = runtime or current_runtime()
-    if state is None or state.metric_processor is None or _in_hook():
-        return
-    event_dict = {"event": message, **fields}
-    if "event" in fields:
-        event_dict["event"] = message
-    try:
-        with _hook_scope():
-            state.metric_processor(None, method, event_dict)
-    except Exception:  # noqa: BLE001 - hooks must never break logging
-        pass
-
-
-def notify_sentry(
-    method: str,
-    redacted_line: str,
-    exc_info: Any = None,
-    runtime: _RuntimeState | None = None,
-) -> None:
-    """Invoke the configured Sentry processor with the redacted rendered event.
-
-    Mirrors ``notify_metrics``. By default ``exc_info`` is only a boolean
-    presence marker; hooks receive the original exception only when their
-    ``capture_raw_exceptions`` attribute is explicitly true. Field values and
-    the message are reconstructed from the JSON produced by the Rust renderer,
-    guaranteeing that key and pattern redaction runs before third-party export.
-    No-op for a record logged inside a hook. Hook errors are swallowed —
-    Sentry must never break logging.
-    """
-    state = runtime or current_runtime()
-    if state is None or state.sentry_processor is None or _in_hook():
-        return
-    try:
-        rendered = json.loads(redacted_line)
-    except (json.JSONDecodeError, TypeError):
-        return
-    # Reuse the sanitized record, including renderer-added and renamed keys.
-    # Only the exception control below may supply exc_info to a processor.
-    event_dict: dict[str, Any] = rendered
-    event_dict["event"] = event_dict.pop("message", "")
-    event_dict.pop("exc_info", None)
-    from structguru.redaction import REDACTED_MARKER_KEY
-
-    event_dict[REDACTED_MARKER_KEY] = True
-    try:
-        if exc_info is not None:
-            event_dict["exc_info"] = (
-                exc_info
-                if getattr(state.sentry_processor, "capture_raw_exceptions", False) is True
-                else bool(exc_info)
-            )
-        with _hook_scope():
-            state.sentry_processor(None, method, event_dict)
-    except Exception:  # noqa: BLE001 - hooks must never break logging
-        pass
 
 
 def merge_fields(
@@ -825,106 +720,6 @@ def shutdown() -> None:
     if old_runtime is not None:
         _close_retired_writer(old_runtime.writer)
     _sync_callable_dispatcher()
-
-
-def render_and_enqueue(
-    runtime: _RuntimeState,
-    logger: str,
-    level: str,
-    message: str,
-    bound: dict[str, Any],
-    kwargs: dict[str, Any],
-    contextvars: dict[str, Any],
-    exception: Any,
-    stack: str | None,
-    created: float | None = None,
-    levelno: int | None = None,
-    exc_info: Any = None,
-) -> None:
-    """Merge, render, and submit one record to every configured destination.
-
-    The writer merges ``bound``, ``kwargs`` (minus ``exc_info``/``stack_info``),
-    and ``contextvars`` with the facade's semantics, adds ``exception`` as a
-    field, redacts, timestamps (``created`` Unix seconds when given, otherwise
-    the current time, cached per second), renders in the configured format,
-    and pushes the line, all in one native call using the snapshot's
-    compiled ``config``. The common production shape never builds a Python
-    string; the line comes back only when a stream sink, callable sinks, or the
-    Sentry hook need it.
-
-    Callable sinks select and receive the record by ``levelno`` (a bridged
-    stdlib record's own number) when given, otherwise by ``level``'s number.
-    """
-    writer = runtime.writer
-    lease_id = _begin_submission()
-    try:
-        if runtime.fused and _callable_dispatcher.idle():
-            outcome = writer.log(
-                runtime.config,
-                logger,
-                level,
-                message,
-                bound,
-                kwargs,
-                contextvars,
-                exception,
-                stack,
-                created,
-            )
-            if outcome:
-                _note_enqueue_outcome(outcome)
-            return None
-        outcome, line, sentry_line = writer.log_capture(
-            runtime.config,
-            logger,
-            level,
-            message,
-            bound,
-            kwargs,
-            contextvars,
-            exception,
-            stack,
-            # A record logged inside a hook never reaches the Sentry hook, so
-            # it needs no JSON copy.
-            runtime.sentry_processor is not None and not _in_hook(),
-            created,
-        )
-        if outcome:
-            _note_enqueue_outcome(outcome)
-            # A writer retired by configure/update/shutdown rejected the record: a
-            # lifecycle boundary, counted by lifecycle_metrics(), not queue
-            # overflow. No other destination receives it either.
-            if outcome == _CLOSED:
-                return
-        # Every destination follows the native writer's outcome. A record the
-        # writer accepted just before a reconfiguration swapped the runtime still
-        # reaches the stream, the callable sinks (through the replacement queue
-        # generation, which delivers after its predecessors), and Sentry.
-        if runtime.stream_sink is not None and not _in_hook():
-            try:
-                with _hook_scope():
-                    runtime.stream_sink.write(line)
-            except Exception as exc:  # noqa: BLE001 - stream errors must never break logging
-                _note_stream_error(exc)
-        # A stopped dispatcher ignores the line, so callable sinks receive nothing
-        # once shutdown() has begun.
-        _callable_dispatcher.enqueue(
-            line,
-            # A stdlib level may be any int; the dispatcher takes a 64-bit one.
-            METHOD_LEVELS.get(level, 20) if levelno is None else min(levelno, _MAX_LEVELNO),
-            overflow=runtime.overflow,
-            configured=runtime.settings.callable_sinks or (),
-        )
-        # Nor does Sentry, once shutdown() has disabled logging.
-        if sentry_line is not None and current_runtime() is not None:
-            notify_sentry(
-                level,
-                sentry_line,
-                exc_info=exc_info,
-                runtime=runtime,
-            )
-    finally:
-        _end_submission(lease_id)
 
 
 def _note_enqueue_outcome(outcome: int) -> None:

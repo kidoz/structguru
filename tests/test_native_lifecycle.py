@@ -434,14 +434,14 @@ def test_child_sink_operations_replace_inherited_locks(held: str) -> None:
             "-c",
             textwrap.dedent(f"""
             import io, os, signal, threading, warnings
-            from structguru import configure, flush, shutdown, core
+            from structguru import configure, flush, shutdown, core, _handlers
             from structguru.integrations import stdlib
             configure(target='null')
             log = core.Logger()
             token = log.add(io.StringIO())
             clone = log.bind(child=True)
             bridge = stdlib.install_stdlib_bridge()
-            locks = {{'root': core._root_attach_lock, 'ids': core._id_counter_lock,
+            locks = {{'root': _handlers._root_attach_lock, 'ids': _handlers._id_counter_lock,
                      'logger': log._lock, 'bridge': stdlib._bridge_lock}}
             entered, release = threading.Event(), threading.Event()
             def hold():
