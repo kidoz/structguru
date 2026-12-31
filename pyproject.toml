@@ -1,5 +1,5 @@
 [build-system]
-requires = ["maturin>=1.16.0,<2"]
+requires = ["maturin>=1.17.3,<2"]
 build-backend = "maturin"
 
 [project]
@@ -64,15 +64,15 @@ test = [
     "orjson>=3.13.0",
     # fastapi drives the full-stack example smoke test (examples/full_stack_fastapi);
     # celery/sqlalchemy/httpx it also needs come from the integration extras.
-    "fastapi>=0.165.0",
+    "fastapi>=0.170.9",
 ]
 lint = [
-    "mypy>=2.4.1",
-    "ruff>=0.17.6",
+    "mypy>=2.5.0",
+    "ruff>=0.17.8",
 ]
 docs = [
     "mkdocs>=1.6.1",
-    "mkdocs-material>=9.8.2",
+    "mkdocs-material>=9.8.3",
     "mkdocstrings[python]>=1.0.8",
 ]
 bench = [
@@ -84,7 +84,7 @@ free-threaded = [
     "pytest-benchmark>=5.3.1",
 ]
 wheel-audit = [
-    "abi3audit==0.0.26",
+    "abi3audit==0.0.27",
 ]
 
 [tool.maturin]

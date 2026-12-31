@@ -163,7 +163,7 @@ def test_wheel_audit_is_locked_and_isolated_from_builds() -> None:
     workflow = Path(".github/workflows/wheels.yml").read_text(encoding="utf-8")
     job = _workflow_job(workflow, "audit-wheels")
 
-    assert pyproject["dependency-groups"]["wheel-audit"] == ["abi3audit==0.0.26"]
+    assert pyproject["dependency-groups"]["wheel-audit"] == ["abi3audit==0.0.27"]
     assert "needs: build" in _job_header(workflow, "audit-wheels")
     assert "uv sync --locked --no-default-groups --group wheel-audit --no-install-project" in job
     assert "uv run --no-sync abi3audit --strict --report dist/*.whl" in job
