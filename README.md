@@ -69,6 +69,17 @@ logger.info("Hello {name}", name="world")
 log = Logger(name=__name__)
 ```
 
+### Production logging and sensitive data
+
+- `sensitive_keys` replaces the default set. To keep the built-in keys, use
+  `configure(sensitive_keys=[*DEFAULT_SENSITIVE_KEYS, "customer_pin"])` after
+  importing `DEFAULT_SENSITIVE_KEYS` from `structguru`.
+- `metric_processor` receives fields before redaction. Register only trusted
+  callbacks and explicitly select the fields sent to a metrics service.
+- `logger.add()` also receives raw standard-library records. Install the
+  [managed stdlib bridge](docs/how-to/capture-stdlib-logging.md) to route them
+  through the renderer and its redaction policy.
+
 ## Configuration
 
 Call `configure()` once at startup. Each call replaces the previous configuration:
