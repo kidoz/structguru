@@ -17,6 +17,8 @@ Keep a Changelog, and this project adheres to Semantic Versioning.
   A sink callback can flush native output without blocking its own producers.
 - Preserve exception instances that are false or raise during truth testing,
   including in `logger.catch()` and Sentry capture.
+- Apply record conversion limits to the merged fields consistently across
+  native and enriched calls, excluding controls and overridden values.
 
 ## [1.8.3] - 2026-12-12
 

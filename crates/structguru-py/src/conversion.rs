@@ -209,14 +209,6 @@ fn is_plain_key(key: &Bound<'_, PyAny>) -> bool {
         .is_ok_and(|text| text.to_str().is_ok())
 }
 
-/// Replace the value of an existing `key` in place, or append the entry.
-fn upsert_entry(entries: &mut Vec<(String, Value)>, key: String, value: Value) {
-    match entries.iter_mut().find(|(existing, _)| *existing == key) {
-        Some((_, slot)) => *slot = value,
-        None => entries.push((key, value)),
-    }
-}
-
 /// Merge a record's field sources into converted entries.
 ///
 /// Reproduces the facade's dict merge: `{**bound, **kwargs}` keeps a bound
@@ -238,75 +230,67 @@ pub(crate) fn merge_record_fields(
     exception: Option<&Bound<'_, PyAny>>,
     containers: &mut Conversion,
 ) -> PyResult<Vec<(String, Value)>> {
-    if !containers.fits(bound.len().max(kwargs.len()).max(contextvars.len())) {
+    // Exclude the two possible controls from this early lower bound. Only
+    // charge the winning fields, including when a real exception replaces
+    // a user field or when enrichment already merged the sources in Python.
+    let mut minimum = bound
+        .len()
+        .max(kwargs.len().saturating_sub(RESERVED_FIELD_KEYS.len()));
+    // Several unusual context keys may render like a single explicit key.
+    // In that case only the dict merge knows how many fields survive.
+    if contextvars.len() > containers.nodes
+        && ((bound.is_empty() && kwargs.is_empty())
+            || contextvars
+                .iter()
+                .chain(bound.iter())
+                .chain(kwargs.iter())
+                .all(|(key, _)| is_plain_key(&key)))
+    {
+        minimum = minimum.max(contextvars.len());
+    }
+    if !containers.fits(minimum) {
         return Ok(Vec::new());
     }
-    // Keep the vector fast path for small records. With many updates its
-    // repeated position scans are quadratic, so use the dict merge instead.
-    if kwargs.len() + contextvars.len() > 64 {
+    if exception.is_some() || kwargs.len() + contextvars.len() > 64 {
         return merge_dict_fields(bound, kwargs, contextvars, exception, containers);
     }
-    let mut pairs: Vec<(Bound<'_, PyAny>, Bound<'_, PyAny>)> =
-        Vec::with_capacity(bound.len() + kwargs.len() + contextvars.len());
+    let mut pairs = Vec::with_capacity(bound.len() + kwargs.len() + contextvars.len());
     pairs.extend(bound.iter());
     let bound_end = pairs.len();
     pairs.extend(kwargs.iter());
     let kwargs_end = pairs.len();
     pairs.extend(contextvars.iter());
-    // With plain keys, rendered-text equality is Python key equality, so the
-    // merge can run on the converted keys.
     if !pairs.iter().all(|(key, _)| is_plain_key(key)) {
         return merge_dict_fields(bound, kwargs, contextvars, exception, containers);
     }
 
-    let mut entries: Vec<(String, Value)> =
-        Vec::with_capacity(pairs.len() + usize::from(exception.is_some()));
-    let mut pairs = pairs.into_iter();
-    // Bound keys are unique, so no position lookup is needed.
-    for (key, value) in pairs.by_ref().take(bound_end) {
+    // A keyword replacing a bound value must win before conversion. Reuse
+    // the dict merge for collisions, keeping the disjoint fast path simple.
+    if bound_end > 0 {
+        for (key, _) in &pairs[bound_end..kwargs_end] {
+            if bound.contains(key)? {
+                return merge_dict_fields(bound, kwargs, contextvars, exception, containers);
+            }
+        }
+    }
+    let mut entries = Vec::with_capacity(pairs.len());
+    for (index, (key, value)) in pairs.into_iter().enumerate() {
         let key = field_key(&key)?;
+        if index >= bound_end && index < kwargs_end && RESERVED_FIELD_KEYS.contains(&key.as_str()) {
+            continue;
+        }
+        if index >= kwargs_end && entries.iter().any(|(k, _)| *k == key) {
+            continue;
+        }
         if !containers.charge(key.len()) {
             break;
         }
         entries.push((key, convert_py_value_inner(&value, 1, containers)?));
     }
-    for (key, value) in pairs.by_ref().take(kwargs_end - bound_end) {
-        let key = field_key(&key)?;
-        if RESERVED_FIELD_KEYS.contains(&key.as_str()) {
-            continue;
-        }
-        if !containers.charge(key.len()) {
-            break;
-        }
-        let value = convert_py_value_inner(&value, 1, containers)?;
-        upsert_entry(&mut entries, key, value);
-    }
-    for (key, value) in pairs {
-        if containers.exceeded {
-            break;
-        }
-        let key = field_key(&key)?;
-        if entries.iter().any(|(existing, _)| *existing == key) {
-            continue;
-        }
-        if !containers.charge(key.len()) {
-            break;
-        }
-        let value = convert_py_value_inner(&value, 1, containers)?;
-        entries.push((key, value));
-    }
-    if let Some(exception) = exception {
-        let value = convert_py_value_inner(exception, 1, containers)?;
-        upsert_entry(&mut entries, "exception".to_owned(), value);
-    }
     Ok(entries)
 }
 
-/// [`merge_record_fields`] for wide records or non-plain keys (see
-/// [`is_plain_key`]): merge by Python key equality exactly as the Python-side
-/// [`merge_fields`] does for the enrichment hooks, then convert the merged
-/// mapping, collapsing keys that render alike. Both paths therefore render
-/// the same record.
+/// Wide records and non-plain keys use the same merge as enrichment.
 fn merge_dict_fields(
     bound: &Bound<'_, PyDict>,
     kwargs: &Bound<'_, PyDict>,
@@ -314,13 +298,11 @@ fn merge_dict_fields(
     exception: Option<&Bound<'_, PyAny>>,
     containers: &mut Conversion,
 ) -> PyResult<Vec<(String, Value)>> {
-    let mut entries =
-        convert_fields_with_budget(&merge_fields(bound, kwargs, contextvars)?, containers)?;
+    let fields = merge_fields(bound, kwargs, contextvars)?;
     if let Some(exception) = exception {
-        let value = convert_py_value_inner(exception, 1, containers)?;
-        upsert_entry(&mut entries, "exception".to_owned(), value);
+        fields.set_item("exception", exception)?;
     }
-    Ok(entries)
+    convert_fields_with_budget(&fields, containers)
 }
 
 /// Merge a record's field sources into a Python dict.

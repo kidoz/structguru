@@ -782,3 +782,57 @@ def test_exception_instances_never_require_truth_testing(
             assert record["exception"]["message"] == "original failure"
         else:
             assert "ApplicationError: original failure" in record["exception"]
+
+
+@pytest.mark.parametrize("wide", [False, True])
+@pytest.mark.parametrize("limit", ["nodes", "bytes"])
+def test_conversion_budget_follows_merged_fields_across_paths(wide: bool, limit: str) -> None:
+    extra = {f"key{i}": i for i in range(65 if wide else 0)}
+    limits = (
+        {"max_record_nodes": 1 + len(extra)}
+        if limit == "nodes"
+        else {"max_record_bytes": 2048 if wide else 256}
+    )
+    oversized = ["x" * 3000]
+    results = []
+    for hooks in (
+        {},
+        {"stream_sink": io.StringIO()},
+        {"metric_processor": lambda *_: None},
+        {"sentry_processor": lambda *_: None},
+    ):
+        structguru.configure(target="memory", **limits, **hooks)
+        with structguru.logger.contextualize(x=oversized):
+            log = structguru.logger.bind(x=oversized)
+            log.info("kept", x=2, **extra)
+            log.info("over", **extra)
+        structguru.flush()
+        kept, truncated = [json.loads(line) for line in _runtime.drain_messages()]
+        assert kept["message"] == "kept" and kept["x"] == 2
+        assert list(kept)[: len(extra) + 1] == ["x", *extra]
+        assert truncated["message"] == "<record truncated>"
+        assert structguru.writer_metrics()["records_truncated"] == 1
+        results.append(_without_ts(kept))
+    assert all(record == results[0] for record in results)
+
+
+def test_control_keywords_and_replaced_exception_do_not_use_the_budget() -> None:
+    structguru.configure(target="memory", max_record_nodes=1)
+    structguru.logger.info("one", x=1, stack_info=False, exc_info=False)
+    structguru.logger.error("two", exception=["old"], exc_info=ValueError("real"))
+    structguru.flush()
+    one, two = [json.loads(line) for line in _runtime.drain_messages()]
+    assert one["x"] == 1
+    assert two["exception"] == "ValueError: real"
+
+
+def test_budget_ignores_context_aliases_shadowed_by_one_call_field() -> None:
+    for hooks in ({}, {"metric_processor": lambda *_: None}):
+        structguru.configure(target="memory", max_record_nodes=1, **hooks)
+        # Both surrogate keys normalize to the same replacement character.
+        with structguru.logger.contextualize(**{chr(0xD800): 1, chr(0xD801): 2}):
+            structguru.logger.info("merged", **{"\ufffd": 3})
+        structguru.flush()
+        [line] = _runtime.drain_messages()
+        assert json.loads(line)["\ufffd"] == 3
+        assert structguru.writer_metrics()["records_truncated"] == 0

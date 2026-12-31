@@ -33,8 +33,10 @@ described in [Resolution order](configuration.md#resolution-order).
 A record exceeding a conversion or output limit becomes a single
 `<record truncated>` event with the original level and timestamp. The marker
 omits the original fields, logger name, and service. The same decision applies
-to the console line and the Sentry JSON copy. Conversion checks run before
-redaction, so even a value that would have been masked can trigger the limit.
+to the console line and the Sentry JSON copy. Only the winning values after field merging
+count toward the conversion budget. A call keyword overriding a large bound
+value therefore costs only the incoming key and value. Conversion checks run
+before redaction, so even a value that would have been masked can trigger the limit.
 
 These limits bound structured conversion and emitted bytes. Python formatting,
 hooks, pattern replacement, and rendering can allocate temporary data before
