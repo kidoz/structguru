@@ -295,11 +295,71 @@ def format_exception(exc_info: Any, *, carets: bool = True) -> str:
     if not isinstance(exc_value, BaseException):
         return ""
     tb = cast("TracebackType | None", exc_tb)
-    if carets:
+    if sys.version_info < (3, 13):
+        formatted = _traceback_exception(type(exc_value), exc_value, tb)
+    elif carets:
         return "".join(traceback.format_exception(type(exc_value), exc_value, tb)).rstrip("\n")
-    formatted = traceback.TracebackException(type(exc_value), exc_value, tb, compact=True)
-    _drop_positions(formatted)
+    else:
+        formatted = traceback.TracebackException(type(exc_value), exc_value, tb, compact=True)
+    if not carets:
+        _drop_positions(formatted)
     return "".join(formatted.format()).rstrip("\n")
+
+
+def _traceback_exception(
+    exc_type: type[BaseException],
+    exc_value: BaseException,
+    exc_tb: TracebackType | None,
+) -> traceback.TracebackException:
+    """Build the full traceback chain without truth-testing exceptions.
+
+    Before Python 3.13, ``TracebackException`` checks each exception's truth
+    value while walking ``__cause__``, ``__context__``, and exception groups,
+    so a false or truth-raising instance loses its chain or fails to format.
+    Passing a seen set skips that walk; the chain is connected here with
+    identity checks instead.
+    """
+    seen: set[int] = {id(exc_value)}
+
+    def node(
+        node_type: type[BaseException],
+        value: BaseException,
+        node_tb: TracebackType | None,
+    ) -> traceback.TracebackException:
+        result = traceback.TracebackException(node_type, value, node_tb, compact=True, _seen=seen)
+        result.__cause__ = None
+        result.__context__ = None
+        result.exceptions = None
+        return result
+
+    root = node(exc_type, exc_value, exc_tb)
+    pending: list[tuple[traceback.TracebackException, BaseException]] = [(root, exc_value)]
+    while pending:
+        formatted, value = pending.pop()
+        cause_value = value.__cause__
+        cause = None
+        if cause_value is not None and id(cause_value) not in seen:
+            cause = node(type(cause_value), cause_value, cause_value.__traceback__)
+        context_value = None
+        context = None
+        if cause is None and not value.__suppress_context__:
+            context_value = value.__context__
+            if context_value is not None and id(context_value) not in seen:
+                context = node(type(context_value), context_value, context_value.__traceback__)
+        exceptions = None
+        if isinstance(value, BaseExceptionGroup):
+            exceptions = [
+                node(type(member), member, member.__traceback__) for member in value.exceptions
+            ]
+            pending.extend(zip(exceptions, value.exceptions))
+        formatted.__cause__ = cause
+        formatted.__context__ = context
+        formatted.exceptions = exceptions
+        if cause is not None and cause_value is not None:
+            pending.append((cause, cause_value))
+        if context is not None and context_value is not None:
+            pending.append((context, context_value))
+    return root
 
 
 def _drop_positions(formatted: traceback.TracebackException) -> None:
